@@ -317,3 +317,10 @@ for (const kind of ['pen', 'eraser'] as const) {
     expect(await rows(parted)).toBe(3);
   });
 }
+
+test('a split limit that is too small still draws the line instead of freezing the page', async ({ page }) => {
+  await page.goto('/?splitPoints=1');
+  await drag(page, [0.2, 0.5], [0.8, 0.5]);
+  expect(isWhite(px(await shot(page), 0.5, 0.5))).toBe(false);
+  await expect(replayButton(page)).toBeEnabled();
+});

@@ -129,7 +129,7 @@ Your own line appears instantly. Other people see it as you draw. Strokes surviv
 ### Strokes
 
 - The canvas is square. Points are whole numbers from 0 to 10,000 on each axis.
-- A stroke has an ID made on the phone, an author, a colour, a width and a list of points. It splits after 2,000 points.
+- A stroke has an ID made on the phone, an author, a colour, a width and a list of points. It splits after 2,000 points. The parts of one line share a group ID, which is the ID of the first part, and are numbered from 0. Each part starts on the last point of the part before it.
 - The paper is white, also in dark mode. There are eight solid pen colours and three pen sizes.
 - A stroke is either a pen stroke or an eraser stroke. Pen colours are solid, so the stroke saved last covers what is under it.
 - An eraser stroke is saved, ordered, streamed, replayed and undone like a pen stroke, and it uses a drawing place. It removes what is under its path, from any member's strokes saved before it. Strokes saved after it are not affected.
@@ -176,7 +176,7 @@ The strokes saved in Postgres are the drawing. Everything else is a temporary co
 - Clearing needs a connection and hides only what has been saved so far. A stroke queued offline and sent later stays.
 - Any member can restore the latest clear for 24 hours. The restored strokes return to their original place in the order, under anything drawn since, and appear at once without a replay.
 - A stroke keeps two numbers: its place in the order, set when it is first saved and never changed, and the revision at which it last changed. The first decides stacking and the second drives catch-up.
-- A person can undo repeatedly, back through their last 20 strokes in a drawing. There is no redo.
+- A person can undo repeatedly, back through their last 20 strokes in a drawing. A line that was split counts as one stroke, and one tap removes all its parts. There is no redo.
 - When the server cuts a phone off for exceeding the live message limit, that phone halves its update rate, to no less than 2 a second, and lengthens its smoothing delay to match. It returns to the normal rate in steps over the next few minutes. Saved strokes are not affected.
 
 ### Replay of missed strokes

@@ -77,8 +77,10 @@ export function simplify(points: number[]): number[] {
   return out;
 }
 
-/** Cuts a long line into parts of at most `max` points. Each part starts on the previous part's last point. */
-export function split(points: number[], max: number): number[][] {
+/** Cuts a long line into parts of at most `limit` points (never fewer than 2). Each part starts on the previous part's last point. */
+export function split(points: number[], limit: number): number[][] {
+  // A part needs two points to move forward, so a limit of 1 would never finish.
+  const max = Math.max(2, Math.floor(limit));
   const n = points.length / 3;
   if (n <= max) return [points];
   const parts: number[][] = [];
