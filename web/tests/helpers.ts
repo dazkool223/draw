@@ -7,8 +7,9 @@ export interface Shot {
 }
 
 /** Screenshot of the paper as the user sees it, decoded to RGBA. */
-export async function shot(page: Page): Promise<Shot> {
-  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+/** `settle: false` skips waiting for frames, for pages whose clock is faked. */
+export async function shot(page: Page, settle = true): Promise<Shot> {
+  if (settle) await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const png = await page.locator('#paper').screenshot();
   const out = await page.evaluate(async (b64) => {
     const img = new Image();
@@ -106,3 +107,45 @@ export function maxDiff(a: Shot, b: Shot): number {
     for (let c = 0; c < 3; c++) m = Math.max(m, Math.abs(a.rgba[i + c] - b.rgba[i + c]));
   return m;
 }
+
+/**
+ * How far apart two pictures of the same line are: the largest distance, in device pixels, from an
+ * inked pixel (more than half dark) in one picture to the nearest inked pixel in the other.
+ */
+export function inkGap(a: Shot, b: Shot, max = 4): number {
+  const inked = (s: Shot, x: number, y: number) => s.rgba[(y * s.w + x) * 4] < 128;
+  const one = (p: Shot, q: Shot) => {
+    let worst = 0;
+    for (let y = 0; y < p.h; y++)
+      for (let x = 0; x < p.w; x++) {
+        if (!inked(p, x, y)) continue;
+        let r = 0;
+        search: for (; r <= max; r++)
+          for (let dy = -r; dy <= r; dy++)
+            for (let dx = -r; dx <= r; dx++) {
+              if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+              const qx = x + dx, qy = y + dy;
+              if (qx >= 0 && qy >= 0 && qx < q.w && qy < q.h && inked(q, qx, qy)) break search;
+            }
+        worst = Math.max(worst, r);
+      }
+    return worst;
+  };
+  return Math.max(one(a, b), one(b, a));
+}
+
+export interface PointerRecord { type: string; t: number; x: number; y: number }
+
+/** Records pointer events on the canvas with their browser timestamps, to know what was drawn when. */
+export async function record(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { rec: PointerRecord[] };
+    w.rec = [];
+    const el = document.getElementById('drawing-canvas')!;
+    for (const type of ['pointerdown', 'pointermove', 'pointerup'])
+      el.addEventListener(type, (e) => w.rec.push({ type, t: e.timeStamp, x: (e as PointerEvent).clientX, y: (e as PointerEvent).clientY }));
+  });
+  return () => page.evaluate(() => (window as unknown as { rec: PointerRecord[] }).rec);
+}
+
+export const replayButton = (page: Page) => page.getByRole('button', { name: /^(Replay|Skip)$/ });

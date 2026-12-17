@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { at, drag, inkBox, isWhite, paperBox, pick, px, shot, thickness } from './helpers';
+import { at, drag, inkBox, inkGap, isWhite, paperBox, pick, px, shot, thickness } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
@@ -79,7 +79,7 @@ test('slow and fast versions of the same path have the same thickness', async ({
   expect(Math.abs(slow - fast) / slow).toBeLessThan(0.05);
 });
 
-test('a finished stroke looks exactly like it did while being drawn', async ({ page }) => {
+test('a finished stroke looks like it did while being drawn, within one device pixel', async ({ page }) => {
   const a = await at(page, 0.2, 0.2);
   const b = await at(page, 0.8, 0.7);
   await page.mouse.move(a.x, a.y);
@@ -89,7 +89,9 @@ test('a finished stroke looks exactly like it did while being drawn', async ({ p
   await page.mouse.up();
   const after = await shot(page);
   expect(inkBox(during)).not.toBeNull();
-  expect(after.rgba.equals(during.rgba)).toBe(true);
+  // Simplifying the stored line may move it, but never by a whole device pixel.
+  console.log('INKGAP', inkGap(during, after));
+  expect(inkGap(during, after)).toBeLessThanOrEqual(1);
 });
 
 test('the canvas is square and white in dark mode', async ({ page }) => {
