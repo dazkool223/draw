@@ -5,22 +5,24 @@ import { CANVAS_UNITS, type Stroke } from './document';
 export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, scale: number): void {
   const pts: [number, number][] = [];
   for (let i = 0; i + 2 < stroke.points.length; i += 3) {
-    pts.push([stroke.points[i] * scale, stroke.points[i + 1] * scale]);
+    pts.push([stroke.points[i], stroke.points[i + 1]]);
   }
   if (pts.length === 0) return;
-  // Same options for in-progress and finished strokes so they look identical.
+  // Shaped in canvas units and scaled afterwards, so every screen gets the same line.
   const outline = getStroke(pts, {
-    size: stroke.width * scale,
+    size: stroke.width,
     thinning: 0,
     simulatePressure: false,
     smoothing: 0.5,
     streamline: 0.5,
     last: true,
   });
+  ctx.save();
+  ctx.scale(scale, scale);
   ctx.fillStyle = stroke.colour;
   ctx.beginPath();
   if (outline.length < 3) {
-    ctx.arc(pts[0][0], pts[0][1], (stroke.width * scale) / 2, 0, Math.PI * 2);
+    ctx.arc(pts[0][0], pts[0][1], stroke.width / 2, 0, Math.PI * 2);
   } else {
     ctx.moveTo(outline[0][0], outline[0][1]);
     for (let i = 1; i < outline.length; i++) {
@@ -31,6 +33,7 @@ export function drawStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, scale:
     ctx.closePath();
   }
   ctx.fill();
+  ctx.restore();
 }
 
 export function clampUnit(v: number): number {

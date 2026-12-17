@@ -70,8 +70,10 @@ export class CanvasView {
     const r = this.live.getBoundingClientRect();
     const x = clampUnit(((e.clientX - r.left) / r.width) * CANVAS_UNITS);
     const y = clampUnit(((e.clientY - r.top) / r.height) * CANVAS_UNITS);
-    const dt = this.current!.points.length === 0 ? 0 : Math.max(0, Math.round(e.timeStamp - this.lastTime));
-    this.lastTime = e.timeStamp;
+    if (this.current!.points.length === 0) this.lastTime = e.timeStamp;
+    const dt = Math.max(0, Math.round(e.timeStamp - this.lastTime));
+    // Advance by the rounded value, so rounding errors do not add up over a long stroke.
+    this.lastTime += dt;
     return [x, y, dt];
   }
 
