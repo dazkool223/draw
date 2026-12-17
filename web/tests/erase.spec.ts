@@ -5,7 +5,7 @@ const undo = (page: Page) => page.getByRole('button', { name: 'Undo' });
 const ring = (page: Page) => page.getByTestId('eraser-ring');
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?local');
   await expect(page.locator('#paper canvas')).toHaveCount(2);
 });
 

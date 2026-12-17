@@ -36,13 +36,13 @@ const line = (fy: number, fromMs: number, toMs: number, step = 20) => {
 
 test.describe('stroke size panel', () => {
   test('is not shown unless the page is opened with ?stats', async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/?local');
     await drag(page, [0.2, 0.5], [0.8, 0.5]);
     await expect(page.getByTestId('stats')).toHaveCount(0);
   });
 
   test('reports strokes, points before and after simplification, and the row size', async ({ page }) => {
-    await page.goto('/?stats');
+    await page.goto('/?local&stats');
     const panel = page.getByTestId('stats');
     await expect(panel).toContainText('strokes 0');
     // A slightly wavy line drawn with many events.
@@ -61,7 +61,7 @@ test.describe('stroke size panel', () => {
 });
 
 test('simplifying a fast curved line moves it by less than a device pixel', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?local');
   const c = await at(page, 0.5, 0.5);
   const r = (await paperBox(page)).width * 0.3;
   await page.mouse.move(c.x + r, c.y);
@@ -78,7 +78,7 @@ test('simplifying a fast curved line moves it by less than a device pixel', asyn
 });
 
 test('a replay follows the stroke: slow, a pause, then fast', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?local');
   const events = await record(page);
   const a = await at(page, 0.1, 0.5);
   await page.mouse.move(a.x, a.y);
@@ -137,7 +137,7 @@ test('a replay follows the stroke: slow, a pause, then fast', async ({ page }) =
 test.describe('replay timing', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'timed input uses CDP');
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/?local');
   });
 
   test('takes as long as the stroke did, even after points are dropped', async ({ page }) => {
@@ -176,7 +176,7 @@ test.describe('replay timing', () => {
 
 test.describe('ending a replay', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/?local');
     await pick(page, 'Red');
     // About 1.5 seconds of drawing.
     const a = await at(page, 0.1, 0.4);
@@ -252,7 +252,7 @@ test.describe('ending a replay', () => {
 });
 
 test('erasers replay in order and the finished replay matches the picture', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?local');
   const events = await record(page);
   await pick(page, 'Large pen');
   await drag(page, [0.1, 0.5], [0.9, 0.5], 10, 40);
@@ -298,11 +298,11 @@ for (const kind of ['pen', 'eraser'] as const) {
       await p.mouse.up();
     };
     const whole = await context.newPage();
-    await whole.goto('/?stats');
+    await whole.goto('/?local&stats');
     await whole.setViewportSize(page.viewportSize()!);
     await draw(whole);
     const parted = await context.newPage();
-    await parted.goto('/?stats&splitPoints=12');
+    await parted.goto('/?local&stats&splitPoints=12');
     await parted.setViewportSize(page.viewportSize()!);
     await draw(parted);
 
@@ -319,7 +319,7 @@ for (const kind of ['pen', 'eraser'] as const) {
 }
 
 test('a split limit that is too small still draws the line instead of freezing the page', async ({ page }) => {
-  await page.goto('/?splitPoints=1');
+  await page.goto('/?local&splitPoints=1');
   await drag(page, [0.2, 0.5], [0.8, 0.5]);
   expect(isWhite(px(await shot(page), 0.5, 0.5))).toBe(false);
   await expect(replayButton(page)).toBeEnabled();

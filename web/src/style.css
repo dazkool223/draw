@@ -79,3 +79,78 @@ button.action:disabled { opacity: 0.35; cursor: default; }
   margin: 0; padding: 4px 8px; border-radius: 6px; pointer-events: none;
   background: rgb(0 0 0 / 0.75); color: #fff; font: 12px/1.4 ui-monospace, monospace; white-space: pre;
 }
+
+/* Drawings, sign-in and messages. Typing and scrolling work here, though the canvas blocks both. */
+[hidden] { display: none !important; }
+:root {
+  --card: #fff; --line: rgb(128 128 128 / 0.45); --accent: #1e63d6; --on-accent: #fff; --danger: #c62828;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --card: #2c2c2e; --accent: #6ea8ff; --on-accent: #101012; --danger: #ff8a80; }
+}
+#stage { position: relative; }
+#loading {
+  position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; text-align: center;
+  background: var(--bg); padding: 16px;
+}
+#top { flex: none; }
+#bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 0; min-height: 48px; }
+#bar h1 {
+  flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+button.text, .page button {
+  min-height: 44px; min-width: 44px; padding: 0 16px; margin: 0; border: 1px solid var(--line); border-radius: 22px;
+  background: transparent; color: var(--fg); font: inherit; cursor: pointer; touch-action: manipulation;
+}
+#bar button.text { border-color: transparent; padding: 0 12px; }
+button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+button:disabled { opacity: 0.5; }
+#screen {
+  position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
+  padding: calc(var(--safe-t) + 16px) calc(var(--safe-r) + 16px) calc(var(--safe-b) + 16px) calc(var(--safe-l) + 16px);
+}
+.page { max-width: 480px; margin: 0 auto; }
+.page h1 { font-size: 22px; margin: 8px 0 16px; outline: none; }
+.page p { margin: 0 0 12px; line-height: 1.4; }
+.field { margin-bottom: 12px; }
+.field label { display: block; font-weight: 600; margin-bottom: 6px; }
+.field input {
+  display: block; width: 100%; min-height: 48px; padding: 8px 12px; font: inherit; font-size: 16px;
+  color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  -webkit-user-select: text; user-select: text; touch-action: manipulation;
+}
+.hint { font-size: 14px; opacity: 0.75; margin: 6px 0 0 !important; }
+.error { color: var(--danger); min-height: 1.4em; font-weight: 600; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.who { margin: 0 0 20px !important; }
+.who button { margin-left: 4px; }
+.drawings { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 8px; }
+.drawings button {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left;
+  border-radius: 12px; padding: 8px 16px; background: var(--card);
+}
+.drawings .name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.drawings .date { flex: none; font-size: 14px; opacity: 0.7; }
+.empty { margin-top: 24px !important; opacity: 0.85; }
+#notice {
+  position: fixed; z-index: 6; left: calc(var(--safe-l) + 8px); right: calc(var(--safe-r) + 8px); top: calc(var(--safe-t) + 8px);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 14px; border-radius: 12px;
+  background: var(--card); color: var(--fg); box-shadow: 0 2px 10px rgb(0 0 0 / 0.35); font-size: 15px; line-height: 1.35;
+}
+#notice, #notice-text { pointer-events: none; }
+#notice button { pointer-events: auto; }
+#notice[data-empty=true] { opacity: 0; }
+body:not(.drawing) #notice { top: auto; bottom: calc(var(--safe-b) + 8px); }
+#notice #notice-text { flex: 1 1 12em; min-width: 0; }
+body.drawing #notice { top: calc(var(--safe-t) + 56px); }
+@media (orientation: landscape) and (max-height: 600px) {
+  #top { width: 84px; padding: 4px 0 0 4px; }
+  #bar { flex-direction: column; align-items: flex-start; padding: 0; gap: 0; }
+  #bar h1 {
+    font-size: 14px; white-space: normal; overflow-wrap: anywhere; padding: 0 8px; width: 100%;
+    display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical;
+  }
+  body.drawing #notice { top: calc(var(--safe-t) + 8px); left: calc(var(--safe-l) + 92px); right: calc(var(--safe-r) + 158px); }
+}

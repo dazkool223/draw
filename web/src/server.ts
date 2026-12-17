@@ -1,0 +1,133 @@
+import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
+import { SUPABASE_KEY, SUPABASE_URL } from './config';
+import { settings } from './settings';
+
+/**
+ * How a request failed, in the only ways the page tells apart:
+ * unreachable (no answer, a timeout or a 5xx, so try again later), rate (too fast, wait and try
+ * again), unauthorized (the sign-in needs refreshing) and refused (the server said no, for good).
+ */
+export type Kind = 'unreachable' | 'rate' | 'unauthorized' | 'refused';
+
+export class ServerError extends Error {
+  constructor(readonly kind: Kind, /** The server's fixed word, such as bad_stroke. */ readonly code: string) {
+    super(code);
+  }
+}
+
+/**
+ * Every failure to get an answer, and every 5xx (a paused project answers 540), becomes a plain
+ * 503. The sign-in library treats 503 as "try again later" and keeps the session, but it would
+ * throw the session away for most other failures.
+ */
+async function timedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const ctl = new AbortController();
+  const caller = init?.signal;
+  const stop = () => ctl.abort();
+  if (caller?.aborted) stop();
+  caller?.addEventListener('abort', stop);
+  const timer = setTimeout(stop, settings.requestTimeoutMs);
+  try {
+    const res = await fetch(input, { ...init, signal: ctl.signal });
+    if (res.status >= 500) return unreachable();
+    // Read in full here, so the time limit also covers a reply that stops half-way.
+    const body = await res.arrayBuffer();
+    return new Response(body.byteLength ? body : null, { status: res.status, statusText: res.statusText, headers: res.headers });
+  } catch (e) {
+    if (caller?.aborted) throw e;
+    return unreachable();
+  } finally {
+    clearTimeout(timer);
+    caller?.removeEventListener('abort', stop);
+  }
+}
+
+const unreachable = () =>
+  new Response('{"message":"unreachable"}', { status: 503, headers: { 'content-type': 'application/json' } });
+
+let client: SupabaseClient | null = null;
+
+/** Made on first use, so a page opened with ?local never touches the network. */
+export function db(): SupabaseClient {
+  client ??= createClient(SUPABASE_URL, SUPABASE_KEY, {
+    global: { fetch: timedFetch },
+    // The page does its own retrying, so a down server shows its message at once and not after the library's waits.
+    db: { retry: false },
+    // The page's own #/d/<id> hash is not a sign-in link.
+    auth: { detectSessionInUrl: false },
+  });
+  return client;
+}
+
+export function failure(message: string | undefined, status: number): ServerError {
+  const code = message ?? '';
+  if (status === 0 || status >= 500) return new ServerError('unreachable', code);
+  if (status === 429) return new ServerError('rate', code);
+  if (status === 401) return new ServerError('unauthorized', code);
+  return new ServerError('refused', code);
+}
+
+interface Reply<T> {
+  data: T | null;
+  error: { message?: string } | null;
+  status: number;
+}
+
+/** The data of a reply, or a ServerError. */
+export function unwrap<T>(r: Reply<T>): T {
+  if (r.error) throw failure(r.error.message, r.status);
+  return r.data as T;
+}
+
+export async function rpc(name: string, args: object, signal?: AbortSignal): Promise<unknown> {
+  const q = db().rpc(name, args);
+  return unwrap(await (signal ? q.abortSignal(signal) : q));
+}
+
+/** True when the sign-in library says the session could not be refreshed because of the network. */
+export const isNetworkProblem = isAuthRetryableFetchError;
+
+/** Refreshes the sign-in. Throws ServerError: unreachable, or refused when the server no longer knows this person. */
+export async function refreshSession(): Promise<void> {
+  const { error } = await db().auth.refreshSession();
+  if (!error) return;
+  throw isNetworkProblem(error) ? new ServerError('unreachable', '') : new ServerError('refused', 'session_lost');
+}
+
+/** What a person is told. Only plain words, and the server's own text is never shown. */
+export function say(e: unknown): string {
+  const code = e instanceof ServerError ? e.code : '';
+  const kind = e instanceof ServerError ? e.kind : 'unreachable';
+  if (kind === 'unreachable') {
+    return navigator.onLine === false
+      ? 'You are offline. Connect to the internet and try again.'
+      : 'The test server is not answering. It may be paused: please tell the owner.';
+  }
+  if (kind === 'rate') return 'Too many requests at once. Please wait a moment and try again.';
+  if (kind === 'unauthorized') return 'You were signed out. Reload the page to sign in again.';
+  switch (code) {
+    case 'too_many_drawings':
+      return 'You can have at most 20 drawings.';
+    case 'bad_name':
+      return 'Names must be 1 to 40 characters.';
+    case 'anonymous_provider_disabled':
+      return 'Signing in is turned off on the server. Please tell the owner.';
+    case 'not_found':
+      return 'This drawing does not exist, or it is not yours to open.';
+    case 'session_lost':
+      return 'The server no longer knows this sign-in. Reload the page to start again.';
+    default:
+      return 'Something went wrong. Please try again.';
+  }
+}
+
+/** Runs a request; if the sign-in has run out, refreshes it and runs the request once more. */
+export async function authed<T>(request: () => Promise<T>): Promise<T> {
+  try {
+    return await request();
+  } catch (e) {
+    if (!(e instanceof ServerError) || e.kind !== 'unauthorized') throw e;
+    await refreshSession();
+    return request();
+  }
+}

@@ -11,13 +11,33 @@
 - [ ] The owner creates the Supabase projects, one for friends and one for tests, in the region closest to the group
 - [ ] A person signs in with only a nickname, is recognised on the next visit, and can change the nickname
 - [ ] The list shows the person's drawings, and they can open or create one
-- [ ] Each finished stroke is saved as one row in the compact format, and saving the same stroke twice has no further effect
-- [ ] The parts of a split line are saved with their shared group ID and part number (see the comments in ticket 03)
-- [ ] The database sets the author, order and revision of a stroke, and the client cannot
-- [ ] All performance settings are in one table row, only the owner can change them, and values outside the allowed range are refused
-- [ ] Invalid or oversized strokes, and strokes over the per-drawing limit, are refused. Strokes over the per-minute limit are kept and retried
-- [ ] A person can create at most 20 drawings
-- [ ] Names are 1 to 40 characters and HTML in them is shown as plain text
-- [ ] Backend tests show that a stranger cannot read a drawing or its strokes and that nobody can write to a table directly
+- [x] Each finished stroke is saved as one row in the compact format, and saving the same stroke twice has no further effect
+- [x] The parts of a split line are saved with their shared group ID and part number (see the comments in ticket 03)
+- [x] The database sets the author, order and revision of a stroke, and the client cannot
+- [x] All performance settings are in one table row, only the owner can change them, and values outside the allowed range are refused
+- [x] Invalid or oversized strokes, and strokes over the per-drawing limit, are refused. Strokes over the per-minute limit are kept and retried
+- [x] A person can create at most 20 drawings
+- [x] Names are 1 to 40 characters and HTML in them is shown as plain text
+- [x] Backend tests show that a stranger cannot read a drawing or its strokes and that nobody can write to a table directly
 - [ ] A paused server gives a clear message
-- [ ] No service key is in the page or the repository
+- [x] No service key is in the page or the repository
+
+## Comments
+
+**Where it lives.** The owner chose one existing Supabase project (region Singapore, `ap-southeast-1`) instead of two new ones. It also holds an unrelated trading app whose tables must not be touched.
+- Everything of ours is named `draw_*` or is in the `draw_private` schema. The migration is `supabase/migrations/20261217120000_draw_save_drawings.sql`, applied through the connector. Never run `supabase db reset`, `db push` or `db pull` from this repository against that project: its migration history is mixed with the other app's.
+- A signed-in drawing friend has the `authenticated` role in that project. They cannot read the trading tables today (row security on, no policies, no read grants) and cannot call `call_fn`. A policy or grant added there for `authenticated` would also reach them.
+- There is no separate test project, so live tests should be few and labelled `autotest`.
+
+**Waiting for the owner.** Anonymous sign-in was still off on 2026-12-17 (Authentication, Sign In / Providers, Allow anonymous sign-ins). Nobody can join until it is on. The first box, the nickname box, the list box and the paused-server box stay open until `LIVE=1 npx playwright test live.spec.ts` passes and the page has been tried on a phone.
+
+**Database tests.** `supabase/tests/draw_access.sql`, 69 checks as a member, a stranger, another member and someone not signed in. It ends in the error "ALL PASSED" on purpose, which undoes everything it made. Passed on 2026-12-17.
+
+**Page tests.** `tests/save.spec.ts` uses a stand-in for Supabase (`tests/fake-supabase.ts`) with the same rules and error codes. `/?local` opens the canvas alone, with nothing saved and no requests, and the older tests use it.
+
+**Behaviour worth knowing**
+- Saving is one queue per drawing, one request at a time. It keeps going on the list screen, but is lost if the page is closed first (the page warns). Storing it on the phone is ticket 09.
+- Undo reaches the database here already (`draw_undo_line`), because otherwise an undone line would return on reload. It is not the whole of ticket 10.
+- Points are checked against 5,000, the most the split setting allows, and not the current setting, so lowering the setting cannot strand a queued stroke.
+- If the server goes away exactly while a sign-in is being refreshed, saving resumes up to a minute after it returns, because the sign-in library waits 60 seconds. Nothing is lost.
+- Only `points_before_split` and `longest_replay_seconds` are used so far.

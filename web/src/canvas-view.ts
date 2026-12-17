@@ -233,6 +233,16 @@ export class CanvasView {
     }
   }
 
+  /** Throws away the line in progress without adding it, for when the drawing is closed under the finger. */
+  abort(): void {
+    if (!this.current) return;
+    this.current = null;
+    this.activePointer = null;
+    this.ring.hidden = true;
+    this.liveCtx.clearRect(0, 0, this.live.width, this.live.height);
+    this.opts.onDrawingChange();
+  }
+
   private finish(): void {
     const s = this.current;
     this.current = null;

@@ -1,6 +1,6 @@
 # Handoff: shared drawing widget
 
-Updated 2026-12-17, after ticket 3 was built and reviewed. Check `git log`, `git status` and the ticket files first, because they are newer than this page.
+Updated 2026-12-17, after ticket 4 was built and reviewed. Check `git log`, `git status` and the ticket files first, because they are newer than this page.
 
 ## What this is
 
@@ -17,14 +17,16 @@ A drawing canvas that a few friends share live, with an Android home-screen widg
 ## Where it stands
 
 - **Tickets 1 and 2** are built, reviewed and pushed. The owner reports that the page is deployed on Vercel. The address is not recorded here.
-- **Ticket 3** is built and reviewed, and waits for the owner's phone test. Its file has the stroke format, frame times and simulated sizes.
-- **Phone testing** has not been reported yet for any ticket.
-- **Supabase, Expo and Firebase:** no projects have been created. Firebase is not used in the first version. It is the optional ticket 18.
+- **Ticket 3** is finished except for the real stroke size from `?stats`, which the owner has not sent. The owner tried drawing, said it is smooth, and decided to continue.
+- **Ticket 4** is built, with tests against a stand-in server and 69 checks in the real database. It has not run end to end against the real server, because anonymous sign-in was still off.
+- **Supabase:** the owner chose one existing project, `tpdngjniapvciaykeozw`, which also holds an unrelated trading app. **Never touch its other tables, functions or jobs.** Ours are all `draw_*`. Read the comments in ticket 4 before any database work.
+- **Expo and Firebase:** no projects have been created. Firebase is the optional ticket 18.
 
 ## Next steps
 
-1. **Wait for the owner.** They try the page on an Android phone and an iPhone, read the real stroke sizes from `?stats`, and decide whether to continue. Record both in ticket 3. Ticket 4 must not start before that.
-2. **Ticket 4** needs the owner to have a Supabase account and to say which region is closest to the group. It uses two free projects, one for friends and one for tests.
+1. **The owner turns on anonymous sign-in** in the Supabase dashboard (Authentication, Sign In / Providers). Do not push to the live site before that, or nobody can get past the nickname.
+2. **Finish ticket 4:** run `LIVE=1 npx playwright test live.spec.ts`, remove the `autotest` people it leaves, try the page on a phone, and tick the open boxes.
+3. **Ticket 5,** inviting a friend.
 
 ## How the owner wants to work
 
@@ -45,7 +47,9 @@ Run these in `web/`:
 | `npm run serve:lan` | Serves the page to phones on the same Wi-Fi |
 
 - On a new machine, run `npm install` and `npx playwright install chromium webkit` first.
-- Five tests that need Chromium's own controls are skipped on the simulated iPhone. That is expected.
+- Eight skipped tests are expected: six that run only in Chromium, and the live test in both browsers.
+- Open `/?local` for the canvas alone, with nothing saved.
+- Database checks: run `supabase/tests/draw_access.sql`. The error "ALL PASSED" means success.
 - Docker is not installed, so there is no local Supabase.
 - Tests go through the built page, not through internal functions. The spec explains why.
 - In this setup a shell command is sometimes refused because a hook rewrote it. Send it again exactly as the message shows it.

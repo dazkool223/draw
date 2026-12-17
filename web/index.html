@@ -7,10 +7,25 @@
 <title>Drawing</title>
 </head>
 <body>
-<main id="app">
-  <div id="stage"><div id="paper"></div></div>
+<main id="app" hidden>
+  <div id="top" hidden>
+    <header id="bar">
+      <button type="button" id="back" class="text">&larr; Back</button>
+      <h1 id="title"></h1>
+    </header>
+  </div>
+  <div id="stage">
+    <div id="paper"></div>
+    <div id="loading" hidden>Opening drawing&hellip;</div>
+  </div>
   <div id="toolbar" role="toolbar" aria-label="Pen settings"></div>
 </main>
+<div id="screen" hidden></div>
+<div id="notice" role="status" aria-live="polite" data-empty="true">
+  <span id="notice-text"></span>
+  <button type="button" id="notice-retry" class="text" hidden>Try again</button>
+  <button type="button" id="notice-close" class="text" hidden>OK</button>
+</div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

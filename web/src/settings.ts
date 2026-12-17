@@ -1,4 +1,4 @@
-/** Starting values from the spec. Later tickets read these from the settings row instead. */
+/** Starting values from the spec. The server's settings row replaces them when a drawing opens. */
 export const settings = {
   /** Points a stored stroke may hold before it splits. */
   splitPoints: 2000,
@@ -10,10 +10,75 @@ export const settings = {
   simplifyMs: 50,
   replayMaxGapMs: 300,
   replayMaxTotalMs: 15000,
+  /** How long a request may take before the server counts as not answering. */
+  requestTimeoutMs: 15000,
+  /** Waits before a failed save is sent again: doubling from the first, up to the second. */
+  retryBaseMs: 1000,
+  retryMaxMs: 15000,
+  /** The wait after the server says lines are coming too fast. */
+  rateWaitMs: 4000,
+  /** Unsaved work shows a status only after this long. */
+  statusDelayMs: 1000,
 };
 
 // ?name=value overrides any of the above, so tests can force a split or a short replay.
+const fromUrl = new Set<string>();
 for (const [k, v] of new URLSearchParams(location.search)) {
   const n = Number(v);
-  if (k in settings && Number.isFinite(n) && n > 0) (settings as Record<string, number>)[k] = n;
+  if (k in settings && Number.isFinite(n) && n > 0) {
+    (settings as Record<string, number>)[k] = n;
+    fromUrl.add(k);
+  }
+}
+
+const CACHE_KEY = 'draw.settings';
+
+/** The columns of the draw_settings row this page uses, with the range the database allows. */
+const RANGES = { points_before_split: [200, 5000], longest_replay_seconds: [0, 60] } as const;
+type Row = Partial<Record<keyof typeof RANGES, number>>;
+
+/** Keeps only the values that are whole numbers inside their allowed range. */
+function valid(raw: unknown): Row {
+  const out: Row = {};
+  if (typeof raw !== 'object' || raw === null) return out;
+  for (const [key, [lo, hi]] of Object.entries(RANGES)) {
+    const v = (raw as Record<string, unknown>)[key];
+    if (typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi) out[key as keyof Row] = v;
+  }
+  return out;
+}
+
+function apply(row: Row): void {
+  if (row.points_before_split !== undefined && !fromUrl.has('splitPoints')) settings.splitPoints = row.points_before_split;
+  // 0 turns off automatic replay (a later ticket); the Replay button then keeps the built-in 15 s.
+  if (row.longest_replay_seconds !== undefined && !fromUrl.has('replayMaxTotalMs'))
+    settings.replayMaxTotalMs = row.longest_replay_seconds > 0 ? row.longest_replay_seconds * 1000 : 15000;
+}
+
+/** Uses the last row read, or the built-in values when there is none. */
+export function applyCachedSettings(): void {
+  try {
+    apply(valid(JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null')));
+  } catch {
+    // Unreadable cache: the built-in values stay.
+  }
+}
+
+/** Uses a freshly read row, ignoring bad values, and remembers the good ones for next time. */
+export function applyServerSettings(raw: unknown): void {
+  const row = valid(raw);
+  // A value that was bad this time falls back to the one remembered, not to the built-in one.
+  let cached: Row = {};
+  try {
+    cached = valid(JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null'));
+  } catch {
+    // Nothing remembered.
+  }
+  const merged = { ...cached, ...row };
+  apply(merged);
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify(merged));
+  } catch {
+    // Storage full or blocked: the values still apply for this visit.
+  }
 }
