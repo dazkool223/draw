@@ -37,14 +37,16 @@ test('a second simultaneous finger leaves no mark', async ({ page }) => {
 test('drawing with a finger does not scroll the page', async ({ page }) => {
   // Make the page scrollable so that a missing touch-action would show.
   await page.addStyleTag({
-    content: 'html,body{overflow:auto!important;position:static!important;height:auto!important} body::after{content:"";display:block;height:3000px}',
+    content: 'html,body{overflow:auto!important;position:static!important;height:auto!important;touch-action:auto!important;overscroll-behavior:auto!important} body::after{content:"";display:block;height:3000px}',
   });
   const send = await touchSession(page);
   const b = await paperBox(page);
+  // A swipe up over the canvas: the browser would scroll the page unless the canvas claims the gesture.
   const p = (fy: number): Pt => ({ x: b.x + b.width / 2, y: b.y + fy * b.height, id: 1 });
-  await send('touchStart', [p(0.8)]);
-  for (let i = 1; i <= 20; i++) await send('touchMove', [p(0.8 - (0.7 * i) / 20)]);
+  await send('touchStart', [p(0.9)]);
+  for (let i = 1; i <= 20; i++) await send('touchMove', [p(0.9 - (0.8 * i) / 20)]);
   await send('touchEnd', []);
+  await page.waitForTimeout(300);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   expect(inkBox(await shot(page))).not.toBeNull();
 });
