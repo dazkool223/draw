@@ -166,13 +166,14 @@ class App {
     this.show(loadingScreen('Opening…'));
     try {
       const drawings = await authed(async () =>
-        unwrap(await db().from('draw_canvases').select('id,name,created_at').order('created_at', { ascending: false })),
+        unwrap(await db().from('draw_canvases').select('id,name,created_at,created_by').order('created_at', { ascending: false })),
       );
       if (visit !== this.visit) return;
       this.show(
         listScreen({
           nickname: this.nickname,
           drawings: (drawings ?? []) as DrawingRow[],
+          made: (drawings ?? []).filter((d) => d.created_by === this.me).length,
           open: (id) => {
             this.cameFromList = true;
             location.hash = `#/d/${id}`;
@@ -279,7 +280,7 @@ class App {
       this.editor.undoStack.remove(group);
       this.editor.refresh();
     }
-    const why = code === 'drawing_full' ? 'This drawing is full.' : code === 'not_found' ? 'You can no longer use this drawing.' : 'The server did not accept it.';
+    const why = code === 'drawing_full' ? 'This drawing is full.' : code === 'storage_full' ? say(new ServerError('refused', code)) : code === 'not_found' ? 'You can no longer use this drawing.' : 'The server did not accept it.';
     this.say(`A line could not be saved and was removed. ${why}`);
   }
 

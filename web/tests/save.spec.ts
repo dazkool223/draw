@@ -214,18 +214,39 @@ test.describe('names', () => {
     expect(fake.calls).toEqual([]);
   });
 
-  test('the 21st drawing is refused with a message', async ({ page }) => {
+  test('the list says how many drawings are left near the limit, and why there can be no more', async ({ page }) => {
     await join(page, 'Ann');
     await listShown(page);
+    await expect(page.getByText('You can make')).toHaveCount(0);
     const me = fake.userByNickname('Ann');
-    for (let i = 0; i < 20; i++) fake.addCanvas(me, `Old ${i}`);
+    for (let i = 0; i < 18; i++) fake.addCanvas(me, `Old ${i}`);
+    // A drawing somebody else made does not count.
+    const bobs = fake.addCanvas('bob', 'From Bob');
+    fake.members.push({ canvas_id: bobs, user_id: me });
     await page.reload();
-    await listShown(page);
-    await expect(page.locator('.drawings li')).toHaveCount(20);
+    await expect(page.getByText('You can make 2 more.')).toBeVisible();
+    // One is made on another tab, so this list is out of date and the server has to refuse.
+    fake.addCanvas(me, 'Old 18');
+    fake.addCanvas(me, 'Old 19');
     await page.getByLabel('Name for a new drawing').fill('One too many');
     await page.getByRole('button', { name: 'Create drawing' }).click();
-    await expect(page.getByRole('alert')).toHaveText('You can have at most 20 drawings.');
-    await expect(page.locator('.drawings li')).toHaveCount(20);
+    await expect(page.getByRole('alert')).toHaveText('You can make at most 20 drawings.');
+    await page.reload();
+    await expect(page.getByText('You have made 20 drawings')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Create drawing' })).toHaveCount(0);
+    await openFromList(page, 'Old 3');
+  });
+
+  test('used-up space is explained when creating and when drawing', async ({ page }) => {
+    await start(page);
+    fake.full = true;
+    await drag(page, [0.2, 0.5], [0.8, 0.5]);
+    await expect(status(page)).toContainText('The space for this test is used up');
+    expect(px(await shot(page), 0.5, 0.5).every((v) => v > 240)).toBe(true);
+    await backToList(page);
+    await page.getByLabel('Name for a new drawing').fill('More');
+    await page.getByRole('button', { name: 'Create drawing' }).click();
+    await expect(page.getByRole('alert')).toContainText('The space for this test is used up');
   });
 });
 

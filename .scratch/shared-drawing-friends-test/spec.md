@@ -212,6 +212,7 @@ All performance settings live in one database row, with a column for each. The n
 | Longest replay of missed strokes | 15 seconds | 0 to 60 seconds, 0 turns it off |
 | Quiet time before the widget picture updates | 5 seconds | 1 to 60 seconds |
 | Widget picture width and height | 512 pixels | 256 to 1,024 pixels |
+| Space for all drawings together | 100 MB | 10 to 400 MB |
 
 - The owner edits the row in the Supabase dashboard. Signed-in people can read it and cannot change it.
 - The database rejects values outside the allowed range, so a typing mistake cannot break the app.
@@ -264,7 +265,7 @@ Three things that affect speed are not settings. The Supabase region is chosen w
 
 ### Protections
 
-- **Attempt limits.** A person can try 10 wrong invite codes an hour, create 20 drawings, and save 300 strokes a minute. A drawing holds up to 10,000 strokes. Strokes over the per-minute limit stay in the phone's queue and are sent later, so a long offline session loses nothing. Someone can get around a per-person limit by signing in again, so the length of the invite code and Supabase's own sign-in limit still matter.
+- **Attempt limits.** A person can try 10 wrong invite codes an hour, create 20 drawings, and save 300 strokes a minute. A drawing holds up to 10,000 strokes and 10 MB, and all drawings together up to the storage limit. Strokes over the per-minute limit stay in the phone's queue and are sent later, so a long offline session loses nothing. Someone can get around a per-person limit by signing in again, so the length of the invite code and Supabase's own sign-in limit still matter.
 - **Size checks.** The server rejects a stroke with too many points, points outside the canvas, or a type, colour or width that is not on offer. It rejects a picture that is not a PNG, is over 1 MB, or is not the configured size.
 - **Live data checks.** A phone checks each live message before drawing it and ignores any that is malformed or too large. One bad message never stops the canvas.
 - **Safe names.** Nicknames and drawing names are 1 to 40 characters and are always shown as plain text, never as HTML.

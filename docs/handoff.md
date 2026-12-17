@@ -17,15 +17,14 @@ A drawing canvas that a few friends share live, with an Android home-screen widg
 ## Where it stands
 
 - **Tickets 1 and 2** are built, reviewed and pushed. The owner reports that the page is deployed on Vercel. The address is not recorded here.
-- **Ticket 3** is finished except for the real stroke size from `?stats`, which the owner has not sent. The owner tried drawing, said it is smooth, and decided to continue.
-- **Ticket 4** is finished and committed. The live test passed against the real server, and its `autotest` entries were deleted. Each new run leaves more; ask the owner before deleting them. It has not been tried on a real phone.
+- **Ticket 3** is finished. The owner tried drawing, said it is smooth, and decided to continue.
+- **Ticket 4** is finished and committed. The live test passed against the real server, and its `autotest` entries were deleted. Each new run leaves more; ask the owner before deleting them. The owner tried it and says it seems to work.
 - **Supabase:** the owner chose one existing project, `tpdngjniapvciaykeozw`, which also holds an unrelated trading app. **Never touch its other tables, functions or jobs.** Ours are all `draw_*`. Read the comments in ticket 4 before any database work.
 - **Expo and Firebase:** no projects have been created. Firebase is the optional ticket 18.
 
 ## Next steps
 
-1. **The owner pushes and tries saving on a phone:** draw, close the page, reopen it.
-2. **Ticket 5,** inviting a friend.
+1. **Ticket 5,** inviting a friend. First ask whether only approved people may create drawings (see the end of ticket 4).
 
 ## How the owner wants to work
 
@@ -48,7 +47,7 @@ Run these in `web/`:
 - On a new machine, run `npm install` and `npx playwright install chromium webkit` first.
 - Eight skipped tests are expected: six that run only in Chromium, and the live test in both browsers.
 - Open `/?local` for the canvas alone, with nothing saved.
-- Database checks: run `supabase/tests/draw_access.sql`. The error "ALL PASSED" means success.
+- Database checks: run `supabase/tests/draw_access.sql` and `draw_limits.sql`. The error "ALL PASSED" means success.
 - Docker is not installed, so there is no local Supabase.
 - Tests go through the built page, not through internal functions. The spec explains why.
 - In this setup a shell command is sometimes refused because a hook rewrote it. Send it again exactly as the message shows it.

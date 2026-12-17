@@ -32,7 +32,6 @@
 **Live test.** The owner turned on anonymous sign-in on 2026-12-17, and `LIVE=1 npx playwright test live.spec.ts` passed in Chromium and the simulated iPhone: sign in, draw, reload to the same picture, and a stranger cannot read it. Each run leaves two people and one drawing per browser, all named `autotest`.
 - The first box is ticked on the owner's choice of one shared project in place of two new ones.
 - The paused-server message is tested with the stand-in only. The real project was not paused, because the trading app uses it.
-- Not yet tried on a real phone.
 
 **Database tests.** `supabase/tests/draw_access.sql`, 69 checks as a member, a stranger, another member and someone not signed in. It ends in the error "ALL PASSED" on purpose, which undoes everything it made. Passed on 2026-12-17.
 
@@ -44,3 +43,10 @@
 - Points are checked against 5,000, the most the split setting allows, and not the current setting, so lowering the setting cannot strand a queued stroke.
 - If the server goes away exactly while a sign-in is being refreshed, saving resumes up to a minute after it returns, because the sign-in library waits 60 seconds. Nothing is lost.
 - Only `points_before_split` and `longest_replay_seconds` are used so far.
+
+**Space limits, added 2026-12-17 after the owner asked about a cap.** `supabase/migrations/20261217130000_draw_space_limits.sql`, checks in `supabase/tests/draw_limits.sql`.
+- The limit of 20 drawings a person is not a security limit, because anyone can sign in again as a new person. 10,000 strokes of the largest size were also about 300 MB for one drawing.
+- Now a drawing holds at most 10 MB, and all drawings together at most `storage_limit_mb` in the settings row (100, allowed 10 to 400) and 1,000 drawings. This protects the other app in the project.
+- `draw_canvases.bytes` keeps the size. Any later function that adds, empties or restores points (tickets 10 and 12) must keep it right.
+- Still open: a stranger who finds the page can fill the drawing space, which stops friends saving but does not reach the other app. Letting only approved people create drawings would close it.
+- The owner tried saving on a phone and reported it seems to work.

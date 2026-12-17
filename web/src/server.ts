@@ -107,7 +107,9 @@ export function say(e: unknown): string {
   if (kind === 'unauthorized') return 'You were signed out. Reload the page to sign in again.';
   switch (code) {
     case 'too_many_drawings':
-      return 'You can have at most 20 drawings.';
+      return 'You can make at most 20 drawings.';
+    case 'storage_full':
+      return 'The space for this test is used up. Please tell the owner.';
     case 'bad_name':
       return 'Names must be 1 to 40 characters.';
     case 'anonymous_provider_disabled':

@@ -14,7 +14,7 @@
 - [x] There is no automatic replay when reduced motion is on
 - [x] Points are simplified to within 5 units on the 10,000-unit canvas and about 50 ms of timing, with no visible change to the line
 - [x] Strokes split at the configured number of points with no visible gap
-- [ ] The average size of strokes from real drawings is recorded in this ticket and compared with the estimate of 800 bytes
+- [x] The average size of strokes from real drawings is recorded in this ticket and compared with the estimate of 800 bytes
 - [x] **Stop point:** the owner draws fast on at least one Android phone and one iPhone, sees no stutter or missing parts, and records the decision to continue here. Tickets after this one do not start before that
 
 ## Comments
@@ -37,3 +37,5 @@
 **Left for the owner:** the real-drawing size box and the stop point. Nothing was tried on a real phone.
 
 **Owner's decision, 2026-12-17: continue.** The owner reported "drawings are smooth" and asked for ticket 4 to start. Which phones were used and the row size from `?stats` were not given, so the size box stays open. It does not block ticket 4.
+
+**Real stroke size, 2026-12-17.** The first 17 lines the owner saved average 31.2 points and 348 bytes per row (`pg_column_size`, without index entries), against the 800 estimate. A small sample, but close to the 420 simulated.
