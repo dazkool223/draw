@@ -1,0 +1,47 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f2f2f4;
+  --fg: #1c1c1e;
+  --ring: #1e63d6;
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1c1c1e; --fg: #f2f2f4; --ring: #6ea8ff; }
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none;
+  background: var(--bg); color: var(--fg);
+  touch-action: none;
+  -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+  font: 16px system-ui, sans-serif;
+}
+body { position: fixed; inset: 0; }
+#app {
+  height: 100%; display: flex; flex-direction: column;
+  padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
+}
+#stage { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 8px; }
+#paper { position: relative; background: #fff; box-shadow: 0 1px 6px rgb(0 0 0 / 0.25); }
+#paper canvas { display: block; touch-action: none; }
+#toolbar { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: center; padding: 8px; }
+.group { display: flex; gap: 4px; }
+button[role=radio] {
+  width: 44px; height: 44px; border: 0; border-radius: 50%; padding: 0; margin: 0;
+  background: transparent; display: grid; place-items: center; cursor: pointer;
+  touch-action: manipulation;
+}
+button[role=radio]::before { content: ''; border-radius: 50%; }
+.swatch::before { width: 28px; height: 28px; background: var(--c); box-shadow: inset 0 0 0 1px rgb(128 128 128 / 0.5); }
+.size::before { width: var(--d); height: var(--d); background: var(--fg); }
+button[role=radio][aria-checked=true] { box-shadow: 0 0 0 3px var(--ring) inset; }
+button[role=radio]:focus-visible { outline: 3px solid var(--ring); outline-offset: 1px; }
+@media (orientation: landscape) and (max-height: 600px) {
+  #app { flex-direction: row; }
+  #toolbar { flex-direction: column; flex-wrap: nowrap; align-items: center; justify-content: center; width: 150px; gap: 12px; }
+  .group { flex-wrap: wrap; justify-content: center; width: 100%; }
+}

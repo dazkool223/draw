@@ -1,0 +1,89 @@
+import type { Page } from '@playwright/test';
+
+export interface Shot {
+  w: number;
+  h: number;
+  rgba: Buffer;
+}
+
+/** Screenshot of the paper as the user sees it, decoded to RGBA. */
+export async function shot(page: Page): Promise<Shot> {
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const png = await page.locator('#paper').screenshot();
+  const out = await page.evaluate(async (b64) => {
+    const img = new Image();
+    img.src = 'data:image/png;base64,' + b64;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = img.width;
+    c.height = img.height;
+    const ctx = c.getContext('2d')!;
+    ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, c.width, c.height).data;
+    let s = '';
+    for (let i = 0; i < d.length; i += 0x8000) s += String.fromCharCode(...d.subarray(i, i + 0x8000));
+    return { w: c.width, h: c.height, b64: btoa(s) };
+  }, png.toString('base64'));
+  return { w: out.w, h: out.h, rgba: Buffer.from(out.b64, 'base64') };
+}
+
+export function px(s: Shot, fx: number, fy: number): [number, number, number] {
+  const x = Math.min(s.w - 1, Math.floor(fx * s.w));
+  const y = Math.min(s.h - 1, Math.floor(fy * s.h));
+  const i = (y * s.w + x) * 4;
+  return [s.rgba[i], s.rgba[i + 1], s.rgba[i + 2]];
+}
+
+export const isWhite = (c: number[]) => c.every((v) => v >= 250);
+
+/** Ink thickness down one column, in fractions of the canvas height (anti-aliased coverage, against white). */
+export function thickness(s: Shot, fx: number): number {
+  const x = Math.min(s.w - 1, Math.floor(fx * s.w));
+  let sum = 0;
+  for (let y = 0; y < s.h; y++) {
+    const i = (y * s.w + x) * 4;
+    sum += (255 * 3 - s.rgba[i] - s.rgba[i + 1] - s.rgba[i + 2]) / (255 * 3);
+  }
+  return sum / s.h;
+}
+
+/** Bounding box of non-white pixels as fractions of the canvas. */
+export function inkBox(s: Shot) {
+  let x0 = s.w, y0 = s.h, x1 = -1, y1 = -1;
+  for (let y = 0; y < s.h; y++)
+    for (let x = 0; x < s.w; x++) {
+      const i = (y * s.w + x) * 4;
+      if (s.rgba[i] < 128 || s.rgba[i + 1] < 128 || s.rgba[i + 2] < 128) {
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+        y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      }
+    }
+  if (x1 < 0) return null;
+  return { x0: x0 / s.w, y0: y0 / s.h, x1: (x1 + 1) / s.w, y1: (y1 + 1) / s.h };
+}
+
+export async function paperBox(page: Page) {
+  const b = await page.locator('#paper').boundingBox();
+  if (!b) throw new Error('no paper');
+  return b;
+}
+
+/** Point in the paper, as fractions 0..1, to page coordinates. */
+export async function at(page: Page, fx: number, fy: number) {
+  const b = await paperBox(page);
+  return { x: b.x + fx * b.width, y: b.y + fy * b.height };
+}
+
+export async function drag(page: Page, from: [number, number], to: [number, number], steps = 20, delayMs = 0) {
+  const a = await at(page, ...from);
+  const b = await at(page, ...to);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  for (let i = 1; i <= steps; i++) {
+    await page.mouse.move(a.x + ((b.x - a.x) * i) / steps, a.y + ((b.y - a.y) * i) / steps);
+    if (delayMs) await page.waitForTimeout(delayMs);
+  }
+  await page.mouse.up();
+}
+
+export const pick = (page: Page, name: string) => page.getByRole('radio', { name, exact: true }).click();
