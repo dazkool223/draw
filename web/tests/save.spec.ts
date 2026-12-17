@@ -11,6 +11,7 @@ let fake: FakeSupabase;
 let crashes: string[];
 test.beforeEach(async ({ context, page }) => {
   fake = new FakeSupabase();
+  fake.approveNewPeople = true;
   await fake.attach(context);
   crashes = [];
   page.on('pageerror', (e) => crashes.push(e.message));

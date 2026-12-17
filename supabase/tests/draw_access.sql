@@ -23,6 +23,12 @@ begin
   perform public.draw_set_nickname('<b>Ann</b>');
   perform public.draw_set_nickname(' Ann ');
   if (select nickname from public.draw_profiles) <> 'Ann' then raise exception 'FAIL nickname change'; end if;
+  begin perform public.draw_create_canvas(c, 'First'); raise exception 'FAIL created without approval';
+  exception when sqlstate 'PT403' then
+    if sqlerrm <> 'not_approved' then raise exception 'FAIL said %', sqlerrm; end if; passed := passed + 1; end;
+  perform set_config('role', 'postgres', true);
+  insert into public.draw_creators (user_id, note) values (ann, 'test');
+  perform set_config('role', 'authenticated', true);
   perform public.draw_create_canvas(c, 'First');
   perform public.draw_create_canvas(c, 'First');
   if (select count(*) from public.draw_canvases) <> 1 then raise exception 'FAIL create twice'; end if;
@@ -56,7 +62,8 @@ begin
   exception when sqlstate 'PT400' then passed := passed + 1; end;
 
   -- Nobody writes to a table directly, or changes settings
-  foreach tbl in array array['draw_settings', 'draw_profiles', 'draw_canvases', 'draw_members', 'draw_strokes'] loop
+  foreach tbl in array array['draw_settings', 'draw_profiles', 'draw_canvases', 'draw_members', 'draw_strokes',
+    'draw_creators', 'draw_creator_codes', 'draw_invites', 'draw_wrong_codes'] loop
     foreach sql in array array['insert into public.%I default values', 'delete from public.%I where true', 'truncate public.%I cascade'] loop
       begin execute format(sql, tbl); raise exception 'FAIL %', format(sql, tbl);
       exception when insufficient_privilege then passed := passed + 1; end;
