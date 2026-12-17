@@ -105,6 +105,8 @@ export class FakeSupabase {
   perMinute = 300;
   maxStrokes = 10000;
   anonymousDisabled = false;
+  /** The space for everybody together is used up. */
+  full = false;
   calls: Req[] = [];
   private injections: Injection[] = [];
 
@@ -391,6 +393,7 @@ export class FakeSupabase {
     const old = this.canvases.get(a.canvas);
     if (old) return old.created_by === me ? { status: 204 } : fail(400, 'bad_request');
     if ([...this.canvases.values()].filter((c) => c.created_by === me).length >= 20) return fail(403, 'too_many_drawings');
+    if (this.full) return fail(403, 'storage_full');
     this.canvases.set(a.canvas, {
       id: a.canvas, name, created_by: me, created_at: new Date().toISOString(), revision: 0, last_position: 0, stroke_count: 0,
     });
@@ -427,6 +430,7 @@ export class FakeSupabase {
     if (canvas.stroke_count >= this.maxStrokes) return fail(403, 'drawing_full');
     const minuteAgo = Date.now() - 60000;
     if (this.strokes.filter((s) => s.author_id === me && Date.parse(s.created_at) > minuteAgo).length >= this.perMinute) return fail(429, 'too_fast');
+    if (this.full) return fail(403, 'storage_full');
     const row = this.insertStroke(a.canvas, me, { id: stroke, group_id: group, part, kind: a.kind, colour: a.colour, width: a.width, points: a.points });
     return { status: 200, body: [{ saved_position: row.position, saved_revision: row.revision }] };
   }

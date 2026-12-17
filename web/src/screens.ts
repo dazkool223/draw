@@ -88,6 +88,9 @@ export function nicknameScreen(opts: { current?: string; submit: Submit; cancel?
   return page(...kids);
 }
 
+/** The database enforces this; here it only decides what the list says. */
+const MAX_DRAWINGS = 20;
+
 export interface DrawingRow {
   id: string;
   name: string;
@@ -97,6 +100,8 @@ export interface DrawingRow {
 export function listScreen(opts: {
   nickname: string;
   drawings: DrawingRow[];
+  /** How many of them this person made, which is what the limit counts. */
+  made: number;
   open: (id: string) => void;
   create: Submit;
   changeNickname: () => void;
@@ -109,10 +114,15 @@ export function listScreen(opts: {
     b.addEventListener('click', () => opts.open(d.id));
     list.append(h('li', null, b));
   }
+  // The count only matters near the limit, so it stays out of the way before that.
+  const left = MAX_DRAWINGS - opts.made;
+  const hint = left <= 5 ? `Up to 40 characters. You can make ${left} more.` : 'Up to 40 characters.';
   return page(
     h('h1', null, 'Your drawings'),
     h('p', { class: 'who' }, 'You are ', h('strong', null, opts.nickname), '. ', change),
-    nameForm('Name for a new drawing', 'new-drawing', 'Up to 40 characters.', 'Create drawing', opts.create),
+    left > 0
+      ? nameForm('Name for a new drawing', 'new-drawing', hint, 'Create drawing', opts.create)
+      : h('p', { class: 'limit' }, `You have made ${MAX_DRAWINGS} drawings, which is the most for this test. You can still open and change them.`),
     opts.drawings.length ? list : h('p', { class: 'empty' }, 'You have no drawings yet. Give your first one a name above to start.'),
   );
 }
