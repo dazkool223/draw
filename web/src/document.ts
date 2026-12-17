@@ -10,10 +10,12 @@ export interface Stroke {
   points: number[];
 }
 
+export type DocChange = { type: 'add'; stroke: Stroke } | { type: 'remove'; stroke: Stroke };
+
 /** The ordered strokes. Knows nothing about drawing or input. */
 export class Document {
   private list: Stroke[] = [];
-  private listeners: Array<(added: Stroke) => void> = [];
+  private listeners: Array<(c: DocChange) => void> = [];
 
   get strokes(): readonly Stroke[] {
     return this.list;
@@ -21,10 +23,23 @@ export class Document {
 
   add(stroke: Stroke): void {
     this.list.push(stroke);
-    this.listeners.forEach((l) => l(stroke));
+    this.emit({ type: 'add', stroke });
   }
 
-  onAdd(fn: (added: Stroke) => void): void {
+  /** Removes by id, whoever drew it. Returns false when there is no such stroke. */
+  remove(id: string): boolean {
+    const i = this.list.findIndex((s) => s.id === id);
+    if (i < 0) return false;
+    const [stroke] = this.list.splice(i, 1);
+    this.emit({ type: 'remove', stroke });
+    return true;
+  }
+
+  onChange(fn: (c: DocChange) => void): void {
     this.listeners.push(fn);
+  }
+
+  private emit(c: DocChange): void {
+    this.listeners.forEach((l) => l(c));
   }
 }
