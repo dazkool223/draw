@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { at, drag, inkBox, inkGap, isWhite, paperBox, pick, px, shot, thickness } from './helpers';
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?local');
   await expect(page.locator('#paper canvas')).toHaveCount(2);
 });
 
@@ -127,7 +127,7 @@ test('the page is one self-contained HTML file that makes no other requests', as
   expect(html).not.toMatch(/url\(\s*["']?https?:/i);
   const urls: string[] = [];
   page.on('request', (r) => urls.push(r.url()));
-  await page.goto('/');
+  await page.goto('/?local');
   await page.reload();
-  expect(urls.filter((u) => !u.startsWith('data:') && !u.startsWith('blob:'))).toEqual([baseURL, baseURL]);
+  expect(urls.filter((u) => !u.startsWith('data:') && !u.startsWith('blob:'))).toEqual([baseURL + '?local', baseURL + '?local']);
 });

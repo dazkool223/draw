@@ -16,7 +16,10 @@ export interface Stroke {
   points: number[];
 }
 
-export type DocChange = { type: 'add'; stroke: Stroke } | { type: 'remove'; strokes: Stroke[] };
+export type DocChange =
+  | { type: 'add'; stroke: Stroke }
+  | { type: 'remove'; strokes: Stroke[] }
+  | { type: 'reset' };
 
 /** The ordered strokes. Knows nothing about drawing or input. */
 export class Document {
@@ -30,6 +33,12 @@ export class Document {
   add(stroke: Stroke): void {
     this.list.push(stroke);
     this.emit({ type: 'add', stroke });
+  }
+
+  /** Replaces everything in one change, so listeners redraw once however many strokes there are. */
+  replaceAll(strokes: Stroke[]): void {
+    this.list = strokes.slice();
+    this.emit({ type: 'reset' });
   }
 
   /** Removes one stroke by id, whoever drew it. Returns false when there is no such stroke. */

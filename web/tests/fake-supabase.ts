@@ -1,0 +1,444 @@
+import { randomUUID } from 'node:crypto';
+import type { BrowserContext, Route } from '@playwright/test';
+
+/**
+ * A stand-in for the Supabase project, answering the page's requests inside the browser. It holds
+ * one in-memory state, so several browser contexts (several people) can share it, and it follows
+ * the rules and error codes of supabase/migrations/20261217120000_draw_save_drawings.sql.
+ * Nothing here ever reaches the network.
+ */
+
+const ORIGIN = /^https:\/\/tpdngjniapvciaykeozw\.supabase\.co\//;
+const COLOURS = ['#000000', '#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#8e24aa', '#6d4c41'];
+
+export interface Req {
+  method: string;
+  /** Such as auth/signup, rest/draw_strokes or rpc/draw_save_stroke. */
+  path: string;
+  query: URLSearchParams;
+  body: any;
+  /** The signed-in person, or null. */
+  user: string | null;
+}
+
+export type Fault =
+  /** An answer with this status, in place of the real one. A 540 has a plain text body. */
+  | { kind: 'status'; status: number; body?: unknown }
+  /** The connection fails before the server sees the request. */
+  | { kind: 'abort' }
+  /** The server applies the request and the reply never arrives. */
+  | { kind: 'lose' }
+  /** The server answers late. */
+  | { kind: 'delay'; ms: number }
+  /** The server reads its data at once and the reply is slow to arrive, so it can be out of date. */
+  | { kind: 'late'; ms: number };
+
+export interface Injection {
+  when: (r: Req) => boolean;
+  fault: Fault;
+  times: number;
+  hits: number;
+  clear(): void;
+}
+
+export interface StrokeRow {
+  id: string;
+  canvas_id: string;
+  author_id: string;
+  group_id: string;
+  part: number;
+  position: number;
+  revision: number;
+  kind: 'pen' | 'eraser';
+  colour: string;
+  width: number;
+  points: number[];
+  deleted: boolean;
+  created_at: string;
+}
+
+interface Canvas {
+  id: string;
+  name: string;
+  created_by: string;
+  created_at: string;
+  revision: number;
+  last_position: number;
+  stroke_count: number;
+}
+
+interface Reply {
+  status: number;
+  body?: unknown;
+}
+
+const fail = (status: number, message: string): Reply => ({
+  status,
+  body: { code: `PT${status}`, message, details: null, hint: null },
+});
+const authFail = (status: number, code: string, msg: string): Reply => ({ status, body: { code: status, error_code: code, msg } });
+const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Postgres btrim: spaces only. */
+const btrim = (s: string) => s.replace(/^ +| +$/g, '');
+
+export class FakeSupabase {
+  users = new Map<string, { epoch: number; refresh: Set<string> }>();
+  profiles = new Map<string, { id: string; nickname: string; created_at: string }>();
+  canvases = new Map<string, Canvas>();
+  members: Array<{ canvas_id: string; user_id: string }> = [];
+  strokes: StrokeRow[] = [];
+  settings: Record<string, unknown> = {
+    id: true,
+    updates_per_second: 10,
+    smoothing_delay_ms: 100,
+    people_drawing_at_once: 2,
+    members_per_drawing: 5,
+    points_before_split: 2000,
+    place_idle_seconds: 30,
+    abandoned_line_seconds: 10,
+    longest_replay_seconds: 15,
+    picture_quiet_seconds: 5,
+    picture_size: 512,
+  };
+  /** The limits of the real functions; lowered by tests that would otherwise need thousands of strokes. */
+  perMinute = 300;
+  maxStrokes = 10000;
+  anonymousDisabled = false;
+  calls: Req[] = [];
+  private injections: Injection[] = [];
+
+  // ---------------------------------------------------------------- wiring
+
+  async attach(context: BrowserContext): Promise<void> {
+    await context.route(ORIGIN, (route) => this.handle(route));
+  }
+
+  /** Makes matching requests fail, for `times` requests (default: until cleared). */
+  inject(when: (r: Req) => boolean, fault: Fault, times = Infinity): Injection {
+    const inj: Injection = { when, fault, times, hits: 0, clear: () => (this.injections = this.injections.filter((i) => i !== inj)) };
+    this.injections.push(inj);
+    return inj;
+  }
+
+  /** Requests to the database function `name`. */
+  rpc = (name: string) => (r: Req) => r.path === `rpc/${name}`;
+
+  /** Requests that reached the server for one of the four functions, in order. */
+  rpcCalls(name: string): Req[] {
+    return this.calls.filter(this.rpc(name));
+  }
+
+  // ---------------------------------------------------------------- state for tests
+
+  userByNickname(nickname: string): string {
+    const p = [...this.profiles.values()].find((x) => x.nickname === nickname);
+    if (!p) throw new Error(`no person called ${nickname}`);
+    return p.id;
+  }
+
+  canvasByName(name: string): Canvas {
+    const c = [...this.canvases.values()].find((x) => x.name === name);
+    if (!c) throw new Error(`no drawing called ${name}`);
+    return c;
+  }
+
+  /** The saved, not undone strokes of a drawing, in order. */
+  live(canvas: string): StrokeRow[] {
+    return this.strokes.filter((s) => s.canvas_id === canvas && !s.deleted).sort((a, b) => a.position - b.position);
+  }
+
+  addCanvas(owner: string, name: string): string {
+    const id = randomUUID();
+    this.canvases.set(id, { id, name, created_by: owner, created_at: new Date().toISOString(), revision: 0, last_position: 0, stroke_count: 0 });
+    this.members.push({ canvas_id: id, user_id: owner });
+    return id;
+  }
+
+  /** Puts a stroke in a drawing the way a save would, without any checks. */
+  insertStroke(canvas: string, author: string, s: Partial<StrokeRow> & Pick<StrokeRow, 'points'>): StrokeRow {
+    const c = this.canvases.get(canvas)!;
+    c.revision++;
+    c.last_position++;
+    c.stroke_count++;
+    const id = s.id ?? randomUUID();
+    const row: StrokeRow = {
+      id,
+      canvas_id: canvas,
+      author_id: author,
+      group_id: s.group_id ?? id,
+      part: s.part ?? 0,
+      position: c.last_position,
+      revision: c.revision,
+      kind: s.kind ?? 'pen',
+      colour: s.colour ?? '#000000',
+      width: s.width ?? 100,
+      points: s.points,
+      deleted: false,
+      created_at: new Date().toISOString(),
+    };
+    this.strokes.push(row);
+    return row;
+  }
+
+  /** Makes every access token handed out so far run out, as an hour passing would. */
+  expireTokens(): void {
+    for (const u of this.users.values()) u.epoch++;
+  }
+
+  deleteUser(id: string): void {
+    this.users.delete(id);
+  }
+
+  // ---------------------------------------------------------------- requests
+
+  private async handle(route: Route): Promise<void> {
+    const request = route.request();
+    const cors = { 'access-control-allow-origin': '*', 'access-control-expose-headers': '*' };
+    if (request.method() === 'OPTIONS') {
+      await route.fulfill({
+        status: 204,
+        headers: {
+          ...cors,
+          'access-control-allow-headers': request.headers()['access-control-request-headers'] ?? '*',
+          'access-control-allow-methods': '*',
+        },
+      });
+      return;
+    }
+    const url = new URL(request.url());
+    const auth = (request.headers()['authorization'] ?? '').replace(/^Bearer /, '');
+    const req: Req = {
+      method: request.method(),
+      path: url.pathname.replace(/^\/(auth|rest)\/v1\//, '$1/').replace(/^rest\/rpc\//, 'rpc/'),
+      query: url.searchParams,
+      body: request.postData() ? request.postDataJSON() : null,
+      user: null,
+    };
+    const who = this.who(auth);
+    req.user = who.user;
+    this.calls.push(req);
+
+    const inj = this.injections.find((i) => i.hits < i.times && i.when(req));
+    if (inj) inj.hits++;
+    const fault = inj?.fault;
+    const send = async (r: Reply) => {
+      const text = typeof r.body === 'string';
+      await route
+        .fulfill({
+          status: r.status,
+          headers: { ...cors, 'content-type': text ? 'text/plain' : 'application/json' },
+          body: r.body === undefined ? '' : text ? (r.body as string) : JSON.stringify(r.body),
+        })
+        .catch(() => {});
+    };
+    const lose = () => route.abort('failed').catch(() => {});
+
+    if (fault?.kind === 'abort') return lose();
+    if (fault?.kind === 'status') return send({ status: fault.status, body: fault.body ?? (fault.status === 540 ? 'Project paused' : { message: 'fault' }) });
+    if (fault?.kind === 'delay') await sleep(fault.ms);
+
+    const reply = who.expired && req.path !== 'auth/token' && req.path !== 'auth/signup'
+      ? { status: 401, body: { code: 'PGRST301', message: 'JWT expired' } }
+      : this.dispatch(req);
+    if (fault?.kind === 'lose') return lose();
+    if (fault?.kind === 'late') {
+      const then = JSON.stringify(reply.body);
+      await sleep(fault.ms);
+      return send({ status: reply.status, body: JSON.parse(then) });
+    }
+    await send(reply);
+  }
+
+  /** Who a bearer token belongs to. A token of a deleted person or from before an expiry is `expired`. */
+  private who(token: string): { user: string | null; expired: boolean } {
+    const parts = token.split('.');
+    if (parts.length !== 3) return { user: null, expired: false };
+    try {
+      const p = JSON.parse(Buffer.from(parts[1], 'base64url').toString());
+      const u = this.users.get(p.sub);
+      return u && u.epoch === p.epoch ? { user: p.sub, expired: false } : { user: null, expired: true };
+    } catch {
+      return { user: null, expired: false };
+    }
+  }
+
+  private session(id: string): Reply {
+    const u = this.users.get(id)!;
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const refresh = randomUUID();
+    u.refresh.add(refresh);
+    return {
+      status: 200,
+      body: {
+        access_token: `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ sub: id, role: 'authenticated', aud: 'authenticated', exp, epoch: u.epoch, is_anonymous: true })}.sig`,
+        token_type: 'bearer',
+        expires_in: 3600,
+        expires_at: exp,
+        refresh_token: refresh,
+        user: { id, aud: 'authenticated', role: 'authenticated', is_anonymous: true, app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString() },
+      },
+    };
+  }
+
+  private dispatch(req: Req): Reply {
+    if (req.path === 'auth/signup') {
+      if (this.anonymousDisabled) return authFail(422, 'anonymous_provider_disabled', 'Anonymous sign-ins are disabled');
+      const id = randomUUID();
+      this.users.set(id, { epoch: 0, refresh: new Set() });
+      return this.session(id);
+    }
+    if (req.path === 'auth/token') {
+      const token = req.body?.refresh_token;
+      for (const [id, u] of this.users) if (u.refresh.has(token)) return this.session(id);
+      return authFail(400, 'refresh_token_not_found', 'Invalid Refresh Token: Refresh Token Not Found');
+    }
+    if (req.path === 'auth/logout') return { status: 204 };
+    if (req.path.startsWith('rpc/') && req.method === 'POST') return this.call(req.path.slice(4), req.body ?? {}, req.user);
+    if (req.path.startsWith('rest/') && req.method === 'GET') return this.select(req.path.slice(5), req.query, req.user);
+    return { status: 404, body: { message: 'not found' } };
+  }
+
+  // ---------------------------------------------------------------- reading, with row security
+
+  private member(canvas: string, user: string | null): boolean {
+    return user !== null && this.members.some((m) => m.canvas_id === canvas && m.user_id === user);
+  }
+
+  private select(table: string, q: URLSearchParams, user: string | null): Reply {
+    if (!user) return { status: 401, body: { code: '42501', message: 'permission denied' } };
+    let rows: Array<Record<string, any>>;
+    switch (table) {
+      case 'draw_settings':
+        rows = [this.settings];
+        break;
+      case 'draw_profiles':
+        rows = [...this.profiles.values()].filter((p) => p.id === user);
+        break;
+      case 'draw_canvases':
+        rows = [...this.canvases.values()].filter((c) => this.member(c.id, user));
+        break;
+      case 'draw_members':
+        rows = this.members.filter((m) => m.user_id === user);
+        break;
+      case 'draw_strokes':
+        rows = this.strokes.filter((s) => this.member(s.canvas_id, user));
+        break;
+      default:
+        return { status: 404, body: { code: '42P01', message: `no table ${table}` } };
+    }
+    for (const [key, value] of q) {
+      if (['select', 'order', 'limit', 'offset'].includes(key)) continue;
+      const dot = value.indexOf('.');
+      const op = value.slice(0, dot);
+      const arg = value.slice(dot + 1);
+      rows = rows.filter((r) => {
+        const v = r[key];
+        const a = typeof v === 'number' ? Number(arg) : typeof v === 'boolean' ? arg === 'true' : arg;
+        return op === 'eq' ? v === a : op === 'neq' ? v !== a : op === 'gt' ? v > a : op === 'gte' ? v >= a : op === 'lt' ? v < a : op === 'lte' ? v <= a : false;
+      });
+    }
+    for (const spec of (q.get('order') ?? '').split(',').filter(Boolean).reverse()) {
+      const [col, dir] = spec.split('.');
+      const sign = dir === 'desc' ? -1 : 1;
+      rows = [...rows].sort((a, b) => (a[col] < b[col] ? -sign : a[col] > b[col] ? sign : 0));
+    }
+    // PostgREST sends at most 1000 rows whatever the page asks for.
+    rows = rows.slice(0, Math.min(Number(q.get('limit') ?? 1000), 1000));
+    const cols = (q.get('select') ?? '*').split(',');
+    return {
+      status: 200,
+      body: cols.includes('*') ? rows : rows.map((r) => Object.fromEntries(cols.map((c) => [c, r[c]]))),
+    };
+  }
+
+  // ---------------------------------------------------------------- the four functions
+
+  private call(name: string, a: any, user: string | null): Reply {
+    if (!user) return fail(401, 'not_signed_in');
+    switch (name) {
+      case 'draw_set_nickname':
+        return this.setNickname(a, user);
+      case 'draw_create_canvas':
+        return this.createCanvas(a, user);
+      case 'draw_save_stroke':
+        return this.saveStroke(a, user);
+      case 'draw_undo_line':
+        return this.undoLine(a, user);
+      default:
+        return { status: 404, body: { message: `no function ${name}` } };
+    }
+  }
+
+  private cleanName(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const s = btrim(raw);
+    return [...s].length >= 1 && [...s].length <= 40 ? s : null;
+  }
+
+  private setNickname(a: any, me: string): Reply {
+    const nickname = this.cleanName(a.nickname);
+    if (!nickname) return fail(400, 'bad_name');
+    this.profiles.set(me, { id: me, nickname, created_at: this.profiles.get(me)?.created_at ?? new Date().toISOString() });
+    return { status: 204 };
+  }
+
+  private createCanvas(a: any, me: string): Reply {
+    const name = this.cleanName(a.name);
+    if (!name) return fail(400, 'bad_name');
+    if (!a.canvas) return fail(400, 'bad_request');
+    if (!this.profiles.has(me)) return fail(403, 'no_profile');
+    const old = this.canvases.get(a.canvas);
+    if (old) return old.created_by === me ? { status: 204 } : fail(400, 'bad_request');
+    if ([...this.canvases.values()].filter((c) => c.created_by === me).length >= 20) return fail(403, 'too_many_drawings');
+    this.canvases.set(a.canvas, {
+      id: a.canvas, name, created_by: me, created_at: new Date().toISOString(), revision: 0, last_position: 0, stroke_count: 0,
+    });
+    this.members.push({ canvas_id: a.canvas, user_id: me });
+    return { status: 204 };
+  }
+
+  private validStroke(kind: unknown, colour: unknown, width: unknown, points: unknown): boolean {
+    const ok =
+      kind === 'pen' ? [40, 100, 220].includes(width as number) && COLOURS.includes(colour as string)
+      : kind === 'eraser' ? [250, 600, 1200].includes(width as number) && colour === '#ffffff'
+      : false;
+    if (!ok || !Array.isArray(points)) return false;
+    if (points.length < 3 || points.length > 15000 || points.length % 3 !== 0) return false;
+    return points.every((v, i) => Number.isInteger(v) && v >= 0 && v <= (i % 3 === 2 ? 30000 : 10000));
+  }
+
+  private saveStroke(a: any, me: string): Reply {
+    if (!this.member(a.canvas, me)) return fail(404, 'not_found');
+    const canvas = this.canvases.get(a.canvas)!;
+    const old = this.strokes.find((s) => s.id === a.stroke);
+    if (old) {
+      if (old.canvas_id !== a.canvas || old.author_id !== me) return fail(400, 'bad_stroke');
+      return { status: 200, body: [{ saved_position: old.position, saved_revision: old.revision }] };
+    }
+    const { stroke, stroke_group: group, part } = a;
+    if (
+      !stroke || !group || !Number.isInteger(part) || part < 0 || part > 1000 ||
+      (part === 0) !== (stroke === group) || !this.validStroke(a.kind, a.colour, a.width, a.points)
+    ) return fail(400, 'bad_stroke');
+    if (part > 0 && !this.strokes.some((s) => s.canvas_id === a.canvas && s.group_id === group && s.part === part - 1 && s.author_id === me && !s.deleted)) {
+      return fail(400, 'bad_stroke');
+    }
+    if (canvas.stroke_count >= this.maxStrokes) return fail(403, 'drawing_full');
+    const minuteAgo = Date.now() - 60000;
+    if (this.strokes.filter((s) => s.author_id === me && Date.parse(s.created_at) > minuteAgo).length >= this.perMinute) return fail(429, 'too_fast');
+    const row = this.insertStroke(a.canvas, me, { id: stroke, group_id: group, part, kind: a.kind, colour: a.colour, width: a.width, points: a.points });
+    return { status: 200, body: [{ saved_position: row.position, saved_revision: row.revision }] };
+  }
+
+  private undoLine(a: any, me: string): Reply {
+    if (!this.member(a.canvas, me)) return fail(404, 'not_found');
+    const canvas = this.canvases.get(a.canvas)!;
+    const hit = this.strokes.filter((s) => s.canvas_id === a.canvas && s.group_id === a.stroke_group && s.author_id === me && !s.deleted);
+    if (!hit.length) return { status: 200, body: canvas.revision };
+    canvas.revision++;
+    canvas.stroke_count -= hit.length;
+    for (const s of hit) Object.assign(s, { deleted: true, points: [], revision: canvas.revision });
+    return { status: 200, body: canvas.revision };
+  }
+}

@@ -13,7 +13,7 @@ async function touchSession(page: import('@playwright/test').Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/?local');
 });
 
 test('a second simultaneous finger leaves no mark', async ({ page }) => {

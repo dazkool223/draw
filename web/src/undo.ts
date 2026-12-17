@@ -16,6 +16,14 @@ export class UndoStack {
     return this.ids.pop();
   }
 
+  remove(id: string): void {
+    this.ids = this.ids.filter((x) => x !== id);
+  }
+
+  replace(ids: string[]): void {
+    this.ids = ids.slice(-UNDO_LIMIT);
+  }
+
   get canUndo(): boolean {
     return this.ids.length > 0;
   }
