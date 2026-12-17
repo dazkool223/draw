@@ -109,8 +109,8 @@ test('the erased-area circle shows only while erasing and never stays in the pic
   await expect(ring(page)).toBeVisible();
   const box = (await ring(page).boundingBox())!;
   const p = await paperBox(page);
-  expect(box.width / p.width).toBeGreaterThan(0.045);
-  expect(box.width / p.width).toBeLessThan(0.055);
+  expect(box.width / p.width).toBeGreaterThan(0.115);
+  expect(box.width / p.width).toBeLessThan(0.125);
   const duringPixels = await shot(page);
   await page.mouse.up();
   await expect(ring(page)).toBeHidden();

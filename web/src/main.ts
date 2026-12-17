@@ -4,7 +4,7 @@ import { CanvasView } from './canvas-view';
 import { buildToolbar, type ToolState } from './toolbar';
 import { UndoStack } from './undo';
 
-const tool: ToolState = { kind: 'pen', colour: '#000000', penWidth: 100, eraserWidth: 280 };
+const tool: ToolState = { kind: 'pen', colour: '#000000', penWidth: 100, eraserWidth: 600 };
 const doc = new Document();
 const undoStack = new UndoStack();
 

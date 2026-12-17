@@ -16,9 +16,9 @@ export const PEN_SIZES: Array<[string, number]> = [
   ['Large', 220],
 ];
 export const ERASER_SIZES: Array<[string, number]> = [
-  ['Small', 120],
-  ['Medium', 280],
-  ['Large', 500],
+  ['Small', 250],
+  ['Medium', 600],
+  ['Large', 1200],
 ];
 
 export interface ToolState {
@@ -104,7 +104,7 @@ export function buildToolbar(host: HTMLElement, tool: ToolState, onUndo: () => v
     for (const [name, width] of sizes) {
       const b = radio(`${name} ${label}`, () => set(width), () => btns);
       b.className = 'size';
-      b.style.setProperty('--d', `${6 + (width / 500) * 22}px`);
+      b.style.setProperty('--d', `${8 + Math.sqrt(width / 1200) * 22}px`);
       b.setAttribute('aria-checked', String(width === current));
       btns.push(b);
       g.appendChild(b);
