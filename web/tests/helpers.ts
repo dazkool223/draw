@@ -87,3 +87,22 @@ export async function drag(page: Page, from: [number, number], to: [number, numb
 }
 
 export const pick = (page: Page, name: string) => page.getByRole('radio', { name, exact: true }).click();
+
+/** True when any pixel within `r` pixels of the point is not white. */
+export function inkNear(s: Shot, fx: number, fy: number, r = 4): boolean {
+  const cx = Math.floor(fx * s.w), cy = Math.floor(fy * s.h);
+  for (let y = Math.max(0, cy - r); y <= Math.min(s.h - 1, cy + r); y++)
+    for (let x = Math.max(0, cx - r); x <= Math.min(s.w - 1, cx + r); x++) {
+      const i = (y * s.w + x) * 4;
+      if (s.rgba[i] < 250 || s.rgba[i + 1] < 250 || s.rgba[i + 2] < 250) return true;
+    }
+  return false;
+}
+
+/** Largest per-channel difference between two screenshots of the same size. */
+export function maxDiff(a: Shot, b: Shot): number {
+  let m = 0;
+  for (let i = 0; i < a.rgba.length; i += 4)
+    for (let c = 0; c < 3; c++) m = Math.max(m, Math.abs(a.rgba[i + c] - b.rgba[i + c]));
+  return m;
+}

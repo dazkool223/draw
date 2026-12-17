@@ -1,5 +1,3 @@
-import type { Pen } from './canvas-view';
-
 export const COLOURS: Array<[string, string]> = [
   ['Black', '#000000'],
   ['Red', '#e53935'],
@@ -11,54 +9,114 @@ export const COLOURS: Array<[string, string]> = [
   ['Brown', '#6d4c41'],
 ];
 
-// Canvas units out of 10,000.
-export const SIZES: Array<[string, number]> = [
+// Canvas units out of 10,000. The largest eraser is bigger than the largest pen.
+export const PEN_SIZES: Array<[string, number]> = [
   ['Small', 40],
   ['Medium', 100],
   ['Large', 220],
 ];
+export const ERASER_SIZES: Array<[string, number]> = [
+  ['Small', 120],
+  ['Medium', 280],
+  ['Large', 500],
+];
 
-function group(label: string): HTMLElement {
+export interface ToolState {
+  kind: 'pen' | 'eraser';
+  colour: string;
+  penWidth: number;
+  eraserWidth: number;
+}
+
+function group(label: string, className = ''): HTMLElement {
   const g = document.createElement('div');
-  g.className = 'group';
+  g.className = `group ${className}`.trim();
   g.setAttribute('role', 'radiogroup');
   g.setAttribute('aria-label', label);
   return g;
 }
 
-function radio(name: string, onPick: () => void, siblings: () => HTMLElement[]): HTMLButtonElement {
+function radio(name: string, pick: () => void, siblings: () => HTMLElement[]): HTMLButtonElement {
   const b = document.createElement('button');
   b.type = 'button';
   b.setAttribute('role', 'radio');
   b.setAttribute('aria-label', name);
   b.addEventListener('click', () => {
     siblings().forEach((s) => s.setAttribute('aria-checked', String(s === b)));
-    onPick();
+    pick();
   });
   return b;
 }
 
-export function buildToolbar(host: HTMLElement, pen: Pen): void {
-  const colours = group('Colour');
-  const sizes = group('Pen size');
+export interface Toolbar {
+  setUndoEnabled(enabled: boolean): void;
+}
+
+export function buildToolbar(host: HTMLElement, tool: ToolState, onUndo: () => void): Toolbar {
+  const tools = group('Tool');
+  const colours = group('Colour', 'colours');
+  const penSizes = group('Pen size');
+  const eraserSizes = group('Eraser size');
+  const toolBtns: HTMLElement[] = [];
   const cBtns: HTMLElement[] = [];
-  const sBtns: HTMLElement[] = [];
+
+  const showSizes = () => {
+    penSizes.hidden = tool.kind !== 'pen';
+    eraserSizes.hidden = tool.kind !== 'eraser';
+  };
+  const mark = (btns: HTMLElement[], on: HTMLElement) => btns.forEach((s) => s.setAttribute('aria-checked', String(s === on)));
+
+  const penBtn = radio('Pen', () => ((tool.kind = 'pen'), showSizes()), () => toolBtns);
+  const eraserBtn = radio('Eraser', () => ((tool.kind = 'eraser'), showSizes()), () => toolBtns);
+  penBtn.className = 'tool pen';
+  eraserBtn.className = 'tool eraser';
+  toolBtns.push(penBtn, eraserBtn);
+  mark(toolBtns, penBtn);
+  tools.append(penBtn, eraserBtn);
+
+  const undo = document.createElement('button');
+  undo.type = 'button';
+  undo.className = 'action undo';
+  undo.setAttribute('aria-label', 'Undo');
+  undo.disabled = true;
+  undo.addEventListener('click', onUndo);
 
   for (const [name, value] of COLOURS) {
-    const b = radio(name, () => (pen.colour = value), () => cBtns);
+    const b = radio(
+      name,
+      () => {
+        tool.colour = value;
+        tool.kind = 'pen';
+        mark(toolBtns, penBtn);
+        showSizes();
+      },
+      () => cBtns,
+    );
     b.className = 'swatch';
     b.style.setProperty('--c', value);
-    b.setAttribute('aria-checked', String(value === pen.colour));
+    b.setAttribute('aria-checked', String(value === tool.colour));
     cBtns.push(b);
     colours.appendChild(b);
   }
-  for (const [name, width] of SIZES) {
-    const b = radio(`${name} pen`, () => (pen.width = width), () => sBtns);
-    b.className = 'size';
-    b.style.setProperty('--d', `${6 + (width / 220) * 18}px`);
-    b.setAttribute('aria-checked', String(width === pen.width));
-    sBtns.push(b);
-    sizes.appendChild(b);
-  }
-  host.append(colours, sizes);
+
+  const fill = (g: HTMLElement, label: string, sizes: Array<[string, number]>, current: number, set: (w: number) => void) => {
+    const btns: HTMLElement[] = [];
+    for (const [name, width] of sizes) {
+      const b = radio(`${name} ${label}`, () => set(width), () => btns);
+      b.className = 'size';
+      b.style.setProperty('--d', `${6 + (width / 500) * 22}px`);
+      b.setAttribute('aria-checked', String(width === current));
+      btns.push(b);
+      g.appendChild(b);
+    }
+  };
+  fill(penSizes, 'pen', PEN_SIZES, tool.penWidth, (w) => (tool.penWidth = w));
+  fill(eraserSizes, 'eraser', ERASER_SIZES, tool.eraserWidth, (w) => (tool.eraserWidth = w));
+  showSizes();
+
+  const row = document.createElement('div');
+  row.className = 'row';
+  row.append(tools, undo, penSizes, eraserSizes);
+  host.append(row, colours);
+  return { setUndoEnabled: (on) => (undo.disabled = !on) };
 }
