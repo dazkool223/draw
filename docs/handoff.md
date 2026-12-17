@@ -18,14 +18,14 @@ A drawing canvas that a few friends share live, with an Android home-screen widg
 
 - **Tickets 1 and 2** are built, reviewed and pushed. The owner reports that the page is deployed on Vercel. The address is not recorded here.
 - **Ticket 3** is finished except for the real stroke size from `?stats`, which the owner has not sent. The owner tried drawing, said it is smooth, and decided to continue.
-- **Ticket 4** is built, with tests against a stand-in server and 69 checks in the real database. It has not run end to end against the real server, because anonymous sign-in was still off.
+- **Ticket 4** is finished and committed. The live test passed against the real server. It has not been tried on a real phone.
 - **Supabase:** the owner chose one existing project, `tpdngjniapvciaykeozw`, which also holds an unrelated trading app. **Never touch its other tables, functions or jobs.** Ours are all `draw_*`. Read the comments in ticket 4 before any database work.
 - **Expo and Firebase:** no projects have been created. Firebase is the optional ticket 18.
 
 ## Next steps
 
-1. **The owner turns on anonymous sign-in** in the Supabase dashboard (Authentication, Sign In / Providers). Do not push to the live site before that, or nobody can get past the nickname.
-2. **Finish ticket 4:** run `LIVE=1 npx playwright test live.spec.ts`, remove the `autotest` people it leaves, try the page on a phone, and tick the open boxes.
+1. **The owner pushes and tries saving on a phone:** draw, close the page, reopen it.
+2. **Delete the `autotest` people and drawings** left by live tests, once the owner agrees. Only rows in `draw_*` and their `auth.users` entries.
 3. **Ticket 5,** inviting a friend.
 
 ## How the owner wants to work

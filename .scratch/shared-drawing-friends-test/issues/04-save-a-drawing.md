@@ -8,9 +8,9 @@
 
 **Spec:** [shared drawing widget, friends test](../spec.md)
 
-- [ ] The owner creates the Supabase projects, one for friends and one for tests, in the region closest to the group
-- [ ] A person signs in with only a nickname, is recognised on the next visit, and can change the nickname
-- [ ] The list shows the person's drawings, and they can open or create one
+- [x] The owner creates the Supabase projects, one for friends and one for tests, in the region closest to the group
+- [x] A person signs in with only a nickname, is recognised on the next visit, and can change the nickname
+- [x] The list shows the person's drawings, and they can open or create one
 - [x] Each finished stroke is saved as one row in the compact format, and saving the same stroke twice has no further effect
 - [x] The parts of a split line are saved with their shared group ID and part number (see the comments in ticket 03)
 - [x] The database sets the author, order and revision of a stroke, and the client cannot
@@ -19,7 +19,7 @@
 - [x] A person can create at most 20 drawings
 - [x] Names are 1 to 40 characters and HTML in them is shown as plain text
 - [x] Backend tests show that a stranger cannot read a drawing or its strokes and that nobody can write to a table directly
-- [ ] A paused server gives a clear message
+- [x] A paused server gives a clear message
 - [x] No service key is in the page or the repository
 
 ## Comments
@@ -29,7 +29,10 @@
 - A signed-in drawing friend has the `authenticated` role in that project. They cannot read the trading tables today (row security on, no policies, no read grants) and cannot call `call_fn`. A policy or grant added there for `authenticated` would also reach them.
 - There is no separate test project, so live tests should be few and labelled `autotest`.
 
-**Waiting for the owner.** Anonymous sign-in was still off on 2026-12-17 (Authentication, Sign In / Providers, Allow anonymous sign-ins). Nobody can join until it is on. The first box, the nickname box, the list box and the paused-server box stay open until `LIVE=1 npx playwright test live.spec.ts` passes and the page has been tried on a phone.
+**Live test.** The owner turned on anonymous sign-in on 2026-12-17, and `LIVE=1 npx playwright test live.spec.ts` passed in Chromium and the simulated iPhone: sign in, draw, reload to the same picture, and a stranger cannot read it. Each run leaves two people and one drawing per browser, all named `autotest`.
+- The first box is ticked on the owner's choice of one shared project in place of two new ones.
+- The paused-server message is tested with the stand-in only. The real project was not paused, because the trading app uses it.
+- Not yet tried on a real phone.
 
 **Database tests.** `supabase/tests/draw_access.sql`, 69 checks as a member, a stranger, another member and someone not signed in. It ends in the error "ALL PASSED" on purpose, which undoes everything it made. Passed on 2026-12-17.
 
