@@ -4,6 +4,10 @@ Checked 2026-12-17 from official docs, source and npm. Nothing was deployed or r
 
 ## Web page host
 
+**Decision: Vercel, on the free Hobby plan.** It includes 100 GB of transfer and 1,000,000 requests a month ([Hobby plan](https://vercel.com/docs/plans/hobby)). I recall that Hobby is limited to non-commercial use, but did not find the wording on the pages checked. Read the terms before using this commercially. Choose the address once and keep it, because sign-in and unsent strokes belong to it.
+
+The fallback is Expo Hosting:
+
 **Expo Hosting can serve the plain page.** `eas deploy` takes `--export-dir`, which can point at any folder ([CLI reference](https://docs.expo.dev/eas/cli.md)). Its source treats a folder without Expo routes as a static site ([source](https://github.com/expo/eas-cli/blob/main/packages/eas-cli/src/commands/deploy/index.ts)). The default address is `<name>.expo.app`.
 
 - It needs an Expo project ID, so the Expo account is needed before the page goes online, not only for ticket 16.

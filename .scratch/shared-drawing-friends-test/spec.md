@@ -284,7 +284,7 @@ Accepted for this test: a forwarded invite works until it expires, is replaced o
 
 ### Delivery
 
-- The Android app file is built in Expo's cloud and shared by link. The web page goes on a free static host.
+- The Android app file is built in Expo's cloud and shared by link. The web page is hosted on Vercel's free Hobby plan, which serves only the built page. All data stays in Supabase.
 - The owner creates the accounts and enters all secrets. Creating cloud projects and deploying need the owner's go-ahead.
 
 ## Testing Decisions
@@ -374,4 +374,4 @@ Docker is not installed on the development computer, so a local Supabase is not 
 - **Pausing:** Supabase Free pauses a project after a week without use and has no automatic backups. This is accepted for the test.
 - **Installing on Android:** friends see a security warning. In Brazil, Indonesia, Singapore and Thailand, the app may need Google's free limited-distribution registration first.
 - **Still for the owner to decide:** the app's name and look, and whether to add saving a drawing to photos. The name is needed before the first Android build, because the app's internal ID is awkward to change later.
-- **To confirm while planning:** current library versions, the static host, and that the bundled page keeps its sign-in and offline strokes inside the app.
+- **To confirm while planning:** current library versions, and that the bundled page keeps its sign-in and offline strokes inside the app.
