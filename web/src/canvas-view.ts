@@ -1,6 +1,9 @@
 import { CANVAS_UNITS, Document, type Stroke } from './document';
 import { clampUnit, drawStroke } from './ink';
 import { newId } from './ids';
+import { Replayer } from './replay';
+import { settings } from './settings';
+import { Smoother, simplify, split } from './shape';
 
 export interface Pen {
   kind: 'pen' | 'eraser';
@@ -10,15 +13,21 @@ export interface Pen {
 
 export interface ViewOptions {
   getPen: () => Pen;
-  /** Called with each stroke this person finishes, after it is added to the document. */
-  onFinish: (stroke: Stroke) => void;
+  /** Called with each line this person finishes (its group id and raw point count), before its parts are added to the document. */
+  onFinish: (group: string, rawPoints: number) => void;
   /** Called when a stroke starts or ends. */
   onDrawingChange: () => void;
+  /** Called when a replay starts or ends. */
+  onReplayChange: () => void;
 }
 
 // The paper is solid white, so an eraser stroke is a white stroke: the live preview over the cache
 // and the final result in the cache come out identical.
 const PAPER = '#ffffff';
+
+// A long line in progress is baked into an offscreen canvas in chunks this long, so each frame
+// reshapes only the newest few hundred points instead of the whole stroke.
+const LIVE_CHUNK = 300;
 
 /** Two stacked canvases: finished strokes cached on one, only the stroke in progress redrawn on the other. */
 export class CanvasView {
@@ -26,11 +35,18 @@ export class CanvasView {
   private live = document.createElement('canvas');
   private cacheCtx = this.cache.getContext('2d')!;
   private liveCtx = this.live.getContext('2d')!;
+  private baked = document.createElement('canvas');
+  private bakedCtx = this.baked.getContext('2d')!;
+  /** Index of the last point already baked into `baked`. */
+  private bakedTo = 0;
   private scale = 1;
   private current: Stroke | null = null;
+  private smoother = new Smoother();
+  private rawLast: [number, number] = [0, 0];
   private activePointer: number | null = null;
   private lastTime = 0;
   private frame = 0;
+  private replayer: Replayer;
 
   private ring = document.createElement('div');
 
@@ -50,6 +66,7 @@ export class CanvasView {
     this.ring.setAttribute('aria-hidden', 'true');
     this.ring.hidden = true;
     host.appendChild(this.ring);
+    this.replayer = new Replayer(host, this.live);
     doc.onChange((c) => {
       if (c.type === 'add') drawStroke(this.cacheCtx, c.stroke, this.scale);
       else this.redrawAll();
@@ -57,6 +74,35 @@ export class CanvasView {
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
     this.bindInput();
+    // A replay is only worth watching; if the page goes to the background it is finished at once.
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.stopReplay();
+    });
+  }
+
+  get replaying(): boolean {
+    return this.replayer.active;
+  }
+
+  /** Replays every stroke on the canvas over blank paper. */
+  startReplay(): void {
+    if (this.current || this.replayer.active) return;
+    const strokes = this.doc.strokes;
+    const items = strokes.map((stroke, i) => ({
+      stroke,
+      // Parts of one line follow each other with no wait.
+      gapBeforeMs: i > 0 && strokes[i - 1].group === stroke.group ? 0 : undefined,
+    }));
+    this.replayer.start(
+      { items, paintBase: null, onEnd: () => this.opts.onReplayChange() },
+      this.cache.width,
+      this.scale,
+    );
+    this.opts.onReplayChange();
+  }
+
+  stopReplay(): void {
+    this.replayer.stop();
   }
 
   private resize(): void {
@@ -64,12 +110,14 @@ export class CanvasView {
     if (rect.width === 0) return;
     const px = Math.round(rect.width * (window.devicePixelRatio || 1));
     if (this.cache.width === px && this.cache.height === px) return;
-    for (const c of [this.cache, this.live]) {
+    for (const c of [this.cache, this.live, this.baked]) {
       c.width = px;
       c.height = px;
     }
+    this.bakedTo = 0;
     this.scale = px / CANVAS_UNITS;
     this.redrawAll();
+    this.replayer.resize(px, this.scale);
     this.scheduleLive();
   }
 
@@ -80,12 +128,35 @@ export class CanvasView {
     for (const s of this.doc.strokes) drawStroke(ctx, s, this.scale);
   }
 
+  /** The unbaked end of the stroke in progress, with the newest point where the finger is, unsmoothed. */
+  private liveTail(): Stroke {
+    const s = this.current!;
+    while (s.points.length / 3 - 1 - this.bakedTo >= 2 * LIVE_CHUNK) {
+      const chunk = s.points.slice(this.bakedTo * 3, (this.bakedTo + LIVE_CHUNK + 1) * 3);
+      drawStroke(this.bakedCtx, { ...s, points: chunk }, this.scale);
+      this.bakedTo += LIVE_CHUNK;
+    }
+    return { ...s, points: this.withRawEnd(s, this.bakedTo) };
+  }
+
+  private withRawEnd(s: Stroke, from = 0): number[] {
+    const points = s.points.slice(from * 3);
+    const n = points.length;
+    points[n - 3] = this.rawLast[0];
+    points[n - 2] = this.rawLast[1];
+    return points;
+  }
+
   private scheduleLive(): void {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
       this.liveCtx.clearRect(0, 0, this.live.width, this.live.height);
-      if (this.current) drawStroke(this.liveCtx, this.current, this.scale);
+      if (this.current) {
+        const tail = this.liveTail();
+        if (this.bakedTo > 0) this.liveCtx.drawImage(this.baked, 0, 0);
+        drawStroke(this.liveCtx, tail, this.scale);
+      }
     });
   }
 
@@ -101,15 +172,18 @@ export class CanvasView {
     s.transform = `translate(${e.clientX - r.left - d / 2}px, ${e.clientY - r.top - d / 2}px)`;
   }
 
-  private toPoint(e: PointerEvent): [number, number, number] {
+  private addPoint(e: PointerEvent): void {
     const r = this.live.getBoundingClientRect();
     const x = clampUnit(((e.clientX - r.left) / r.width) * CANVAS_UNITS);
     const y = clampUnit(((e.clientY - r.top) / r.height) * CANVAS_UNITS);
-    if (this.current!.points.length === 0) this.lastTime = e.timeStamp;
-    const dt = Math.max(0, Math.round(e.timeStamp - this.lastTime));
+    const pts = this.current!.points;
+    if (pts.length === 0) this.lastTime = e.timeStamp;
+    const dt = Math.min(settings.maxDtMs, Math.max(0, Math.round(e.timeStamp - this.lastTime)));
     // Advance by the rounded value, so rounding errors do not add up over a long stroke.
     this.lastTime += dt;
-    return [x, y, dt];
+    this.rawLast = [x, y];
+    const [sx, sy] = this.smoother.next(x, y);
+    pts.push(sx, sy, dt);
   }
 
   private bindInput(): void {
@@ -117,12 +191,18 @@ export class CanvasView {
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (this.activePointer !== null || e.button > 0) return;
+      // Drawing ends a replay at once; the stroke itself is never lost.
+      this.stopReplay();
       this.activePointer = e.pointerId;
       el.setPointerCapture(e.pointerId);
       const pen = this.opts.getPen();
       const colour = pen.kind === 'eraser' ? PAPER : pen.colour;
-      this.current = { id: newId(), kind: pen.kind, colour, width: pen.width, points: [] };
-      this.current.points.push(...this.toPoint(e));
+      const id = newId();
+      this.smoother = new Smoother();
+      this.bakedTo = 0;
+      this.bakedCtx.clearRect(0, 0, this.baked.width, this.baked.height);
+      this.current = { id, group: id, part: 0, kind: pen.kind, colour, width: pen.width, points: [] };
+      this.addPoint(e);
       if (pen.kind === 'eraser') {
         this.moveRing(e);
         this.ring.hidden = false;
@@ -134,7 +214,7 @@ export class CanvasView {
       if (e.pointerId !== this.activePointer || !this.current) return;
       e.preventDefault();
       const events = e.getCoalescedEvents?.() ?? [];
-      for (const ev of events.length ? events : [e]) this.current.points.push(...this.toPoint(ev));
+      for (const ev of events.length ? events : [e]) this.addPoint(ev);
       if (this.current.kind === 'eraser') this.moveRing(e);
       this.scheduleLive();
     });
@@ -159,9 +239,15 @@ export class CanvasView {
     this.activePointer = null;
     this.ring.hidden = true;
     if (s) {
-      this.doc.add(s);
-      this.opts.onFinish(s);
+      const full = this.withRawEnd(s);
+      const parts = split(simplify(full), settings.splitPoints);
+      this.opts.onFinish(s.group, full.length / 3);
+      parts.forEach((points, part) => {
+        this.doc.add({ ...s, id: part === 0 ? s.id : newId(), part, points });
+      });
     }
+    this.bakedTo = 0;
+    this.bakedCtx.clearRect(0, 0, this.baked.width, this.baked.height);
     this.opts.onDrawingChange();
     // Clear the live layer in the same frame the cache gains the stroke, so nothing flickers.
     this.liveCtx.clearRect(0, 0, this.live.width, this.live.height);

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { at, drag, inkNear, isWhite, maxDiff, paperBox, pick, px, shot, thickness } from './helpers';
+import { at, drag, inkGap, inkNear, isWhite, paperBox, pick, px, shot, thickness } from './helpers';
 
 const undo = (page: Page) => page.getByRole('button', { name: 'Undo' });
 const ring = (page: Page) => page.getByTestId('eraser-ring');
@@ -43,8 +43,9 @@ test('the eraser shows the same picture while the finger moves as after it lifts
   expect(isWhite(px(during, 0.52, 0.5))).toBe(true);
   await page.mouse.up();
   const after = await shot(page);
-  // Compositing a white layer over the cache rounds to within one level of painting white into it.
-  expect(maxDiff(after, during)).toBeLessThanOrEqual(2);
+  // Compositing and line simplification may move an edge, but never by a whole device pixel.
+  console.log('INKGAP', inkGap(during, after));
+  expect(inkGap(during, after)).toBeLessThanOrEqual(1);
 });
 
 test('a stroke drawn after an erase is not affected by it', async ({ page }) => {

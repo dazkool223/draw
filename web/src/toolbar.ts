@@ -50,9 +50,11 @@ function radio(name: string, pick: () => void, siblings: () => HTMLElement[]): H
 
 export interface Toolbar {
   setUndoEnabled(enabled: boolean): void;
+  /** The replay button reads "Replay", or "Skip" while a replay is playing. */
+  setReplay(playing: boolean, enabled: boolean): void;
 }
 
-export function buildToolbar(host: HTMLElement, tool: ToolState, onUndo: () => void): Toolbar {
+export function buildToolbar(host: HTMLElement, tool: ToolState, onUndo: () => void, onReplay: () => void): Toolbar {
   const tools = group('Tool');
   const colours = group('Colour', 'colours');
   const penSizes = group('Pen size');
@@ -80,6 +82,16 @@ export function buildToolbar(host: HTMLElement, tool: ToolState, onUndo: () => v
   undo.setAttribute('aria-label', 'Undo');
   undo.disabled = true;
   undo.addEventListener('click', onUndo);
+
+  const replay = document.createElement('button');
+  replay.type = 'button';
+  replay.className = 'action replay';
+  replay.setAttribute('aria-label', 'Replay');
+  replay.disabled = true;
+  replay.addEventListener('click', onReplay);
+  const actions = document.createElement('div');
+  actions.className = 'group';
+  actions.append(undo, replay);
 
   for (const [name, value] of COLOURS) {
     const b = radio(
@@ -116,7 +128,14 @@ export function buildToolbar(host: HTMLElement, tool: ToolState, onUndo: () => v
 
   const row = document.createElement('div');
   row.className = 'row';
-  row.append(tools, undo, penSizes, eraserSizes);
+  row.append(tools, actions, penSizes, eraserSizes);
   host.append(row, colours);
-  return { setUndoEnabled: (on) => (undo.disabled = !on) };
+  return {
+    setUndoEnabled: (on) => (undo.disabled = !on),
+    setReplay: (playing, enabled) => {
+      replay.setAttribute('aria-label', playing ? 'Skip' : 'Replay');
+      replay.classList.toggle('skip', playing);
+      replay.disabled = !playing && !enabled;
+    },
+  };
 }
