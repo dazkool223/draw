@@ -18,15 +18,14 @@ A drawing canvas that a few friends share live, with an Android home-screen widg
 
 - **Tickets 1 and 2** are built, reviewed and pushed. The owner reports that the page is deployed on Vercel. The address is not recorded here.
 - **Ticket 3** is finished except for the real stroke size from `?stats`, which the owner has not sent. The owner tried drawing, said it is smooth, and decided to continue.
-- **Ticket 4** is finished and committed. The live test passed against the real server. It has not been tried on a real phone.
+- **Ticket 4** is finished and committed. The live test passed against the real server, and its `autotest` entries were deleted. Each new run leaves more; ask the owner before deleting them. It has not been tried on a real phone.
 - **Supabase:** the owner chose one existing project, `tpdngjniapvciaykeozw`, which also holds an unrelated trading app. **Never touch its other tables, functions or jobs.** Ours are all `draw_*`. Read the comments in ticket 4 before any database work.
 - **Expo and Firebase:** no projects have been created. Firebase is the optional ticket 18.
 
 ## Next steps
 
 1. **The owner pushes and tries saving on a phone:** draw, close the page, reopen it.
-2. **Delete the `autotest` people and drawings** left by live tests, once the owner agrees. Only rows in `draw_*` and their `auth.users` entries.
-3. **Ticket 5,** inviting a friend.
+2. **Ticket 5,** inviting a friend.
 
 ## How the owner wants to work
 
