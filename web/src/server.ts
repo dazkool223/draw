@@ -108,6 +108,8 @@ export function say(e: unknown): string {
   switch (code) {
     case 'too_many_drawings':
       return 'You can make at most 20 drawings.';
+    case 'not_approved':
+      return 'Only people the owner has approved can make drawings. Ask the owner for an approval code.';
     case 'storage_full':
       return 'The space for this test is used up. Please tell the owner.';
     case 'bad_name':

@@ -48,5 +48,5 @@
 - The limit of 20 drawings a person is not a security limit, because anyone can sign in again as a new person. 10,000 strokes of the largest size were also about 300 MB for one drawing.
 - Now a drawing holds at most 10 MB, and all drawings together at most `storage_limit_mb` in the settings row (100, allowed 10 to 400) and 1,000 drawings. This protects the other app in the project.
 - `draw_canvases.bytes` keeps the size. Any later function that adds, empties or restores points (tickets 10 and 12) must keep it right.
-- Still open: a stranger who finds the page can fill the drawing space, which stops friends saving but does not reach the other app. Letting only approved people create drawings would close it.
+- Strangers can no longer use up the space, because creating needs approval since ticket 05.
 - The owner tried saving on a phone and reported it seems to work.

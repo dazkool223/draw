@@ -154,3 +154,35 @@ body.drawing #notice { top: calc(var(--safe-t) + 56px); }
   }
   body.drawing #notice { top: calc(var(--safe-t) + 8px); left: calc(var(--safe-l) + 92px); right: calc(var(--safe-r) + 158px); }
 }
+
+/* Invites, approval codes and the people panel. */
+.code { margin: 20px 0 0; padding: 0; border: 0; }
+.code h2 { font-size: 18px; margin: 0 0 8px; }
+details.code summary {
+  min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; touch-action: manipulation;
+}
+details.code[open] summary { margin-bottom: 8px; }
+.confirmation { color: var(--accent); font-weight: 600; }
+.limit { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+#bar #people-btn { flex: none; }
+#people {
+  width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; margin: auto;
+  padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--fg);
+  -webkit-user-select: text; user-select: text; touch-action: pan-y; overscroll-behavior: contain;
+}
+#people::backdrop { background: rgb(0 0 0 / 0.55); }
+#people h2 { font-size: 20px; margin: 0 0 12px; outline: none; }
+#people h3 { font-size: 17px; margin: 0 0 8px; }
+#people p { margin: 0 0 10px; line-height: 1.4; }
+#people button {
+  min-height: 44px; min-width: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 22px;
+  background: transparent; color: var(--fg); font: inherit; cursor: pointer; touch-action: manipulation;
+}
+#people button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.people { list-style: none; padding: 0; margin: 0 0 16px; display: grid; gap: 6px; }
+.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.people .nick { overflow-wrap: anywhere; font-weight: 600; margin-right: auto; }
+.tag { font-size: 13px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 10px; }
+.invite { margin-bottom: 12px; }
+.invite-code { font: 600 26px/1.2 ui-monospace, monospace; letter-spacing: 0.08em; margin: 4px 0 8px; user-select: text; -webkit-user-select: text; }
+.invite .link { font: 14px/1.3 ui-monospace, monospace; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }

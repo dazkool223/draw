@@ -14,6 +14,9 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', ann, 'role', 'authenticated')::text, true);
   perform set_config('role', 'authenticated', true);
   perform public.draw_set_nickname('Ann');
+  perform set_config('role', 'postgres', true);
+  insert into public.draw_creators (user_id, note) values (ann, 'test');
+  perform set_config('role', 'authenticated', true);
   perform public.draw_create_canvas(c, 'First');
 
   -- Counted once however often it is sent, and an undo gives back the points but not the marker

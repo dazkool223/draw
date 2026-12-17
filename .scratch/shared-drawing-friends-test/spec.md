@@ -235,6 +235,7 @@ Three things that affect speed are not settings. The Supabase region is chosen w
 ### Access
 
 - People sign in anonymously. There is no recovery: clearing browser data or reinstalling means a new invite. The browser and the app count as separate people.
+- Only people the owner approved can create drawings. The owner makes a one-time approval code in the Supabase dashboard, and the database checks the approval. Joining by invite needs no approval.
 - Every table has row-level security based on membership. All changes go through database functions, never direct writes.
 - Invite codes have 8 random characters, are stored hashed, and expire after 7 days.
 - Supabase service keys exist only as Edge Function secrets.

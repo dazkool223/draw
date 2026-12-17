@@ -2,7 +2,7 @@
 
 type Kid = Node | string;
 
-function h<K extends keyof HTMLElementTagNameMap>(
+export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   attrs: Record<string, string | boolean> | null,
   ...kids: Kid[]
@@ -76,10 +76,10 @@ export function messageScreen(title: string, text: string, actions: Array<[label
   );
 }
 
-export function nicknameScreen(opts: { current?: string; submit: Submit; cancel?: () => void }): HTMLElement {
+export function nicknameScreen(opts: { current?: string; intro?: string; submit: Submit; cancel?: () => void }): HTMLElement {
   const first = opts.current === undefined;
   const form = nameForm('Nickname', 'nickname', 'Your friends will see this. It does not need to be your real name.', first ? 'Continue' : 'Save', opts.submit, opts.current ?? '');
-  const kids: Kid[] = [h('h1', null, first ? 'Choose a nickname' : 'Change nickname'), form];
+  const kids: Kid[] = [h('h1', null, first ? 'Choose a nickname' : 'Change nickname'), ...(opts.intro ? [h('p', null, opts.intro)] : []), form];
   if (opts.cancel) {
     const cancel = h('button', { type: 'button' }, 'Cancel');
     cancel.addEventListener('click', opts.cancel);
@@ -102,6 +102,11 @@ export function listScreen(opts: {
   drawings: DrawingRow[];
   /** How many of them this person made, which is what the limit counts. */
   made: number;
+  /** Only approved people may make drawings; the database enforces it and the page only explains it. */
+  approved: boolean;
+  /** Said above the list when something has just worked. */
+  confirmation: string;
+  useCode: Submit;
   open: (id: string) => void;
   create: Submit;
   changeNickname: () => void;
@@ -114,15 +119,58 @@ export function listScreen(opts: {
     b.addEventListener('click', () => opts.open(d.id));
     list.append(h('li', null, b));
   }
+  const code = codeForm(opts.useCode, !opts.approved);
   // The count only matters near the limit, so it stays out of the way before that.
   const left = MAX_DRAWINGS - opts.made;
   const hint = left <= 5 ? `Up to 40 characters. You can make ${left} more.` : 'Up to 40 characters.';
   return page(
     h('h1', null, 'Your drawings'),
     h('p', { class: 'who' }, 'You are ', h('strong', null, opts.nickname), '. ', change),
-    left > 0
+    ...(opts.confirmation ? [h('p', { class: 'confirmation' }, opts.confirmation)] : []),
+    !opts.approved
+      ? h('p', { class: 'limit' }, 'Drawings are made by people the owner has approved. You can join a friend\'s drawing with the code they send you.')
+      : left > 0
       ? nameForm('Name for a new drawing', 'new-drawing', hint, 'Create drawing', opts.create)
       : h('p', { class: 'limit' }, `You have made ${MAX_DRAWINGS} drawings, which is the most for this test. You can still open and change them.`),
-    opts.drawings.length ? list : h('p', { class: 'empty' }, 'You have no drawings yet. Give your first one a name above to start.'),
+    code,
+    opts.drawings.length
+      ? list
+      : h('p', { class: 'empty' }, opts.approved ? 'You have no drawings yet. Give your first one a name above to start.' : 'You have no drawings yet.'),
   );
+}
+
+/**
+ * One field for both kinds of code. It is open for people who cannot make drawings yet, and folded
+ * away for those who can, since creating is what they mostly do.
+ */
+function codeForm(submit: Submit, open: boolean): HTMLElement {
+  const input = h('input', { id: 'code', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', 'aria-describedby': 'code-hint' });
+  // Not role=alert: the page already has one alert, the name form's, and a second would make which is which unclear.
+  const error = h('p', { class: 'error', 'aria-live': 'assertive' });
+  const go = h('button', { type: 'submit', class: open ? 'primary' : '' }, 'Use code');
+  const form = h(
+    'form',
+    { novalidate: true },
+    h('div', { class: 'field' },
+      h('label', { for: 'code' }, 'Code'),
+      input,
+      h('p', { id: 'code-hint', class: 'hint' }, 'An invite from a friend, a whole invite link, or an approval code from the owner.')),
+    error,
+    go,
+  );
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!input.value.trim()) {
+      error.textContent = 'Type or paste a code first.';
+      return;
+    }
+    go.disabled = input.disabled = true;
+    const problem = await submit(input.value);
+    go.disabled = input.disabled = false;
+    error.textContent = problem ?? '';
+    if (!problem) input.value = '';
+  });
+  if (open) return h('section', { class: 'code', 'aria-label': 'Use a code' }, h('h2', null, 'Have a code?'), form);
+  const box = h('details', { class: 'code' }, h('summary', null, 'Have an invite or approval code?'), form);
+  return box;
 }

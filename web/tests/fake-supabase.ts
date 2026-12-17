@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { BrowserContext, Route } from '@playwright/test';
 
 /**
@@ -70,6 +70,8 @@ interface Canvas {
 interface Reply {
   status: number;
   body?: unknown;
+  /** A string body that is JSON (a function that returns text), not plain text. */
+  json?: boolean;
 }
 
 const fail = (status: number, message: string): Reply => ({
@@ -86,7 +88,14 @@ export class FakeSupabase {
   users = new Map<string, { epoch: number; refresh: Set<string> }>();
   profiles = new Map<string, { id: string; nickname: string; created_at: string }>();
   canvases = new Map<string, Canvas>();
-  members: Array<{ canvas_id: string; user_id: string }> = [];
+  members: Array<{ canvas_id: string; user_id: string; role: string; joined_at: string }> = [];
+  creators = new Map<string, { note: string }>();
+  creatorCodes = new Map<string, { note: string; expires: number }>();
+  invites = new Map<string, { hash: string; created_at: string; expires_at: string }>();
+  wrongCodes: Array<{ user: string; at: number }> = [];
+  /** Approve everybody who sets a nickname, as most tests are not about approval. */
+  approveNewPeople = false;
+  private tick = 0;
   strokes: StrokeRow[] = [];
   settings: Record<string, unknown> = {
     id: true,
@@ -153,8 +162,50 @@ export class FakeSupabase {
   addCanvas(owner: string, name: string): string {
     const id = randomUUID();
     this.canvases.set(id, { id, name, created_by: owner, created_at: new Date().toISOString(), revision: 0, last_position: 0, stroke_count: 0 });
-    this.members.push({ canvas_id: id, user_id: owner });
+    this.join(id, owner, 'creator');
     return id;
+  }
+
+  /** A person joins a drawing; joined_at never repeats, so the order is certain. */
+  join(canvas: string, user: string, role = 'member'): void {
+    this.members.push({ canvas_id: canvas, user_id: user, role, joined_at: new Date(Date.now() + this.tick++).toISOString() });
+  }
+
+  approve(user: string, note = 'test'): void {
+    this.creators.set(user, { note });
+  }
+
+  /** What the owner gets from draw_private.new_creator_code. */
+  newCreatorCode(note = 'test', expiresInMs = 7 * 86400000): string {
+    const code = this.randomCode(16);
+    this.creatorCodes.set(this.hash(code), { note, expires: Date.now() + expiresInMs });
+    return code.replace(/(.{4})(?!$)/g, '$1-');
+  }
+
+  /** The drawing's current invite code is not stored, so tests read it from what the page showed. Makes it run out. */
+  expireInvite(canvas: string): void {
+    this.invites.get(canvas)!.expires_at = new Date(Date.now() - 1000).toISOString();
+  }
+
+  /** Makes the drawing a new invite as if from another phone, and returns its code. */
+  replaceInvite(canvas: string): string {
+    const creator = this.members.find((m) => m.canvas_id === canvas && m.role === 'creator')!.user_id;
+    const reply = this.newInvite({ canvas }, creator);
+    return (reply.body as Array<{ code: string }>)[0].code;
+  }
+
+  /** Wrong codes already tried by a person within the hour. */
+  addWrongCodes(user: string, n: number): void {
+    for (let i = 0; i < n; i++) this.wrongCodes.push({ user, at: Date.now() });
+  }
+
+  private randomCode(n: number): string {
+    const letters = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+    return Array.from({ length: n }, () => letters[Math.floor(Math.random() * 32)]).join('');
+  }
+
+  private hash(code: string): string {
+    return createHash('sha256').update(code.slice(0, 100).toUpperCase().replace(/[^0-9A-Z]/g, '')).digest('hex');
   }
 
   /** Puts a stroke in a drawing the way a save would, without any checks. */
@@ -225,7 +276,7 @@ export class FakeSupabase {
     if (inj) inj.hits++;
     const fault = inj?.fault;
     const send = async (r: Reply) => {
-      const text = typeof r.body === 'string';
+      const text = typeof r.body === 'string' && !r.json;
       await route
         .fulfill({
           status: r.status,
@@ -307,6 +358,10 @@ export class FakeSupabase {
     return user !== null && this.members.some((m) => m.canvas_id === canvas && m.user_id === user);
   }
 
+  private isCreator(canvas: string, user: string | null): boolean {
+    return user !== null && this.members.some((m) => m.canvas_id === canvas && m.user_id === user && m.role === 'creator');
+  }
+
   private select(table: string, q: URLSearchParams, user: string | null): Reply {
     if (!user) return { status: 401, body: { code: '42501', message: 'permission denied' } };
     let rows: Array<Record<string, any>>;
@@ -315,13 +370,22 @@ export class FakeSupabase {
         rows = [this.settings];
         break;
       case 'draw_profiles':
-        rows = [...this.profiles.values()].filter((p) => p.id === user);
+        rows = [...this.profiles.values()].filter((p) => p.id === user || this.members.some((a) => a.user_id === user && this.members.some((b) => b.canvas_id === a.canvas_id && b.user_id === p.id)));
         break;
       case 'draw_canvases':
         rows = [...this.canvases.values()].filter((c) => this.member(c.id, user));
         break;
       case 'draw_members':
-        rows = this.members.filter((m) => m.user_id === user);
+        rows = this.members.filter((m) => m.user_id === user || this.member(m.canvas_id, user));
+        break;
+      case 'draw_creators':
+        // Only the person's own row, and only the user_id column: anything else is refused, as the grant does.
+        if ((q.get('select') ?? '*') !== 'user_id') return { status: 403, body: { code: '42501', message: 'permission denied for table draw_creators' } };
+        rows = this.creators.has(user) ? [{ user_id: user }] : [];
+        break;
+      case 'draw_invites':
+        if (!(q.get('select') ?? '*').split(',').every((c) => ['canvas_id', 'created_at', 'expires_at'].includes(c))) return { status: 403, body: { code: '42501', message: 'permission denied for table draw_invites' } };
+        rows = [...this.invites].filter(([c]) => this.isCreator(c, user)).map(([c, i]) => ({ canvas_id: c, created_at: i.created_at, expires_at: i.expires_at }));
         break;
       case 'draw_strokes':
         rows = this.strokes.filter((s) => this.member(s.canvas_id, user));
@@ -337,6 +401,7 @@ export class FakeSupabase {
       rows = rows.filter((r) => {
         const v = r[key];
         const a = typeof v === 'number' ? Number(arg) : typeof v === 'boolean' ? arg === 'true' : arg;
+        if (op === 'in') return arg.slice(1, -1).split(',').includes(String(v));
         return op === 'eq' ? v === a : op === 'neq' ? v !== a : op === 'gt' ? v > a : op === 'gte' ? v >= a : op === 'lt' ? v < a : op === 'lte' ? v <= a : false;
       });
     }
@@ -367,6 +432,12 @@ export class FakeSupabase {
         return this.saveStroke(a, user);
       case 'draw_undo_line':
         return this.undoLine(a, user);
+      case 'draw_use_creator_code':
+        return this.useCreatorCode(a, user);
+      case 'draw_new_invite':
+        return this.newInvite(a, user);
+      case 'draw_join':
+        return this.joinWith(a, user);
       default:
         return { status: 404, body: { message: `no function ${name}` } };
     }
@@ -381,6 +452,7 @@ export class FakeSupabase {
   private setNickname(a: any, me: string): Reply {
     const nickname = this.cleanName(a.nickname);
     if (!nickname) return fail(400, 'bad_name');
+    if (this.approveNewPeople) this.approve(me, 'test default');
     this.profiles.set(me, { id: me, nickname, created_at: this.profiles.get(me)?.created_at ?? new Date().toISOString() });
     return { status: 204 };
   }
@@ -392,13 +464,65 @@ export class FakeSupabase {
     if (!this.profiles.has(me)) return fail(403, 'no_profile');
     const old = this.canvases.get(a.canvas);
     if (old) return old.created_by === me ? { status: 204 } : fail(400, 'bad_request');
+    if (!this.creators.has(me)) return fail(403, 'not_approved');
     if ([...this.canvases.values()].filter((c) => c.created_by === me).length >= 20) return fail(403, 'too_many_drawings');
     if (this.full) return fail(403, 'storage_full');
     this.canvases.set(a.canvas, {
       id: a.canvas, name, created_by: me, created_at: new Date().toISOString(), revision: 0, last_position: 0, stroke_count: 0,
     });
-    this.members.push({ canvas_id: a.canvas, user_id: me });
+    this.join(a.canvas, me, 'creator');
     return { status: 204 };
+  }
+
+  /** The shared wrong-code limit: 10 in an hour. Needs a profile, as the SQL does. */
+  private tooManyWrong(me: string): boolean | Reply {
+    if (!this.profiles.has(me)) return fail(403, 'no_profile');
+    return this.wrongCodes.filter((w) => w.user === me && w.at > Date.now() - 3600000).length >= 10;
+  }
+
+  private useCreatorCode(a: any, me: string): Reply {
+    const many = this.tooManyWrong(me);
+    if (typeof many !== 'boolean') return many;
+    const word = (w: string): Reply => ({ status: 200, body: w, json: true });
+    if (many) return word('too_many');
+    if (this.creators.has(me)) return word('ok');
+    const key = this.hash(String(a.code ?? ''));
+    const hit = this.creatorCodes.get(key);
+    if (!hit || hit.expires <= Date.now()) {
+      this.wrongCodes.push({ user: me, at: Date.now() });
+      return word('wrong');
+    }
+    this.creatorCodes.delete(key);
+    this.creators.set(me, { note: hit.note });
+    return word('ok');
+  }
+
+  private newInvite(a: any, me: string): Reply {
+    if (!this.isCreator(a.canvas, me)) return fail(404, 'not_found');
+    const code = this.randomCode(8);
+    const now = new Date();
+    const row = { hash: this.hash(code), created_at: new Date(now.getTime() + this.tick++).toISOString(), expires_at: new Date(now.getTime() + 7 * 86400000).toISOString() };
+    this.invites.set(a.canvas, row);
+    return { status: 200, body: [{ code, created_at: row.created_at, expires_at: row.expires_at }] };
+  }
+
+  private joinWith(a: any, me: string): Reply {
+    const many = this.tooManyWrong(me);
+    if (typeof many !== 'boolean') return many;
+    const answer = (result: string, canvas: string | null = null): Reply => ({ status: 200, body: [{ result, canvas }] });
+    if (many) return answer('too_many');
+    const key = this.hash(String(a.code ?? ''));
+    const found = [...this.invites].find(([, i]) => i.hash === key);
+    if (!found) {
+      this.wrongCodes.push({ user: me, at: Date.now() });
+      return answer('wrong');
+    }
+    const [canvas, invite] = found;
+    if (this.member(canvas, me)) return answer('ok', canvas);
+    if (Date.parse(invite.expires_at) <= Date.now()) return answer('expired');
+    if (this.members.filter((m) => m.canvas_id === canvas).length >= Number(this.settings.members_per_drawing)) return answer('full');
+    this.join(canvas, me);
+    return answer('ok', canvas);
   }
 
   private validStroke(kind: unknown, colour: unknown, width: unknown, points: unknown): boolean {

@@ -4,6 +4,8 @@ import { newId } from './ids';
 import { authed, db, isNetworkProblem, rpc, say, ServerError, unwrap } from './server';
 import { applyCachedSettings, applyServerSettings, settings } from './settings';
 import { listScreen, loadingScreen, messageScreen, nicknameScreen, type DrawingRow } from './screens';
+import { approvalProblem, CODE_RULE, codeInHash, inviteProblem, readCode } from './invite';
+import { closePeople, openPeople } from './people';
 import { loadDrawing, Sync, type Problem } from './sync';
 
 const DRAWING_HASH = /^#\/d\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
@@ -51,6 +53,8 @@ class App {
   private noteTimer = 0;
   private waited = false;
   private waitTimer = 0;
+  /** Said once on the list after something worked there. */
+  private confirmation = '';
 
   constructor(private editor: Editor) {}
 
@@ -59,6 +63,10 @@ class App {
     this.editor.hooks.onStroke = (s) => this.shown?.save(s);
     this.editor.hooks.onUndo = (g) => this.shown?.undo(g);
     byId('back').addEventListener('click', () => this.back());
+    byId('people-btn').addEventListener('click', (e) => {
+      const s = this.shown;
+      if (s) openPeople({ canvas: s.canvas, me: this.me, drawingName: s.name, opener: e.currentTarget as HTMLElement });
+    });
     this.retry.addEventListener('click', () => this.syncs.forEach((s) => s.retryNow()));
     this.close.addEventListener('click', () => this.say(''));
     addEventListener('hashchange', () => this.me && void this.route());
@@ -114,6 +122,7 @@ class App {
     this.show(
       nicknameScreen({
         current: change ? this.nickname : undefined,
+        intro: codeInHash(location.hash) ? 'You have been invited to a drawing. Choose a nickname to join it.' : undefined,
         cancel: change ? () => void this.route() : undefined,
         submit: async (name) => {
           try {
@@ -144,12 +153,60 @@ class App {
     this.opening?.abort();
     const m = DRAWING_HASH.exec(location.hash);
     if (m) return this.openDrawing(m[1].toLowerCase(), visit);
+    const invite = codeInHash(location.hash);
+    if (invite === 'bad') {
+      this.leave();
+      return this.show(messageScreen('Could not join', inviteProblem('wrong'), [['My drawings', () => this.home()]]));
+    }
+    if (invite) return this.join(invite.code, visit);
     this.leave();
     this.cameFromList = false;
     if (location.hash.startsWith('#/d/')) {
       return this.show(messageScreen('Drawing not found', say(new ServerError('refused', 'not_found')), [['My drawings', () => this.home()]]));
     }
     await this.showList(visit);
+  }
+
+  /** Joins with the code from an invite link. The code leaves the address once it has worked, so Back does not join again. */
+  private async join(code: string, visit: number): Promise<void> {
+    this.leave();
+    this.cameFromList = false;
+    this.show(loadingScreen('Joining…'));
+    try {
+      const rows = (await authed(() => rpc('draw_join', { code }))) as Array<{ result: string; canvas: string | null }>;
+      if (visit !== this.visit) return;
+      const r = rows[0];
+      if (r?.result === 'ok' && r.canvas) {
+        history.replaceState(null, '', `${location.pathname}${location.search}#/d/${r.canvas}`);
+        return this.route();
+      }
+      this.show(messageScreen('Could not join', inviteProblem(r?.result ?? 'wrong'), [['My drawings', () => this.home()]]));
+    } catch (e) {
+      if (visit === this.visit) this.fail(e, () => void this.route());
+    }
+  }
+
+  /** The Code field on the list: an invite opens the drawing, an approval code allows making drawings. */
+  private async useCode(raw: string): Promise<string | null> {
+    const read = readCode(raw);
+    if (!read) return CODE_RULE;
+    try {
+      if (read.kind === 'invite') {
+        const rows = (await authed(() => rpc('draw_join', { code: read.code }))) as Array<{ result: string; canvas: string | null }>;
+        const r = rows[0];
+        if (r?.result !== 'ok' || !r.canvas) return inviteProblem(r?.result ?? 'wrong');
+        this.cameFromList = true;
+        location.hash = `#/d/${r.canvas}`;
+        return null;
+      }
+      const word = await authed(() => rpc('draw_use_creator_code', { code: read.code }));
+      if (word !== 'ok') return approvalProblem(String(word));
+      this.confirmation = 'The owner has approved you. You can make drawings now.';
+      void this.route();
+      return null;
+    } catch (e) {
+      return say(e);
+    }
   }
 
   private home(): void {
@@ -165,15 +222,23 @@ class App {
   private async showList(visit: number): Promise<void> {
     this.show(loadingScreen('Opening…'));
     try {
-      const drawings = await authed(async () =>
-        unwrap(await db().from('draw_canvases').select('id,name,created_at,created_by').order('created_at', { ascending: false })),
-      );
+      const [drawings, approval] = await Promise.all([
+        authed(async () =>
+          unwrap(await db().from('draw_canvases').select('id,name,created_at,created_by').order('created_at', { ascending: false })),
+        ),
+        authed(async () => unwrap(await db().from('draw_creators').select('user_id').limit(1))),
+      ]);
       if (visit !== this.visit) return;
+      const confirmation = this.confirmation;
+      this.confirmation = '';
       this.show(
         listScreen({
           nickname: this.nickname,
           drawings: (drawings ?? []) as DrawingRow[],
           made: (drawings ?? []).filter((d) => d.created_by === this.me).length,
+          approved: (approval ?? []).length > 0,
+          confirmation,
+          useCode: (raw) => this.useCode(raw),
           open: (id) => {
             this.cameFromList = true;
             location.hash = `#/d/${id}`;
@@ -264,6 +329,7 @@ class App {
   /** Stops showing the drawing. A line being drawn is dropped, so it can never land in the next drawing. */
   private leave(): void {
     this.shown = null;
+    closePeople();
     this.editor.view.abort();
     this.editor.view.stopReplay();
     this.shell.hidden = true;

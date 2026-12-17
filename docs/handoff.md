@@ -1,6 +1,6 @@
 # Handoff: shared drawing widget
 
-Updated 2026-12-17, after ticket 4 was built and reviewed. Check `git log`, `git status` and the ticket files first, because they are newer than this page.
+Updated 2026-12-17, after ticket 5 was built and reviewed. Check `git log`, `git status` and the ticket files first, because they are newer than this page.
 
 ## What this is
 
@@ -19,12 +19,15 @@ A drawing canvas that a few friends share live, with an Android home-screen widg
 - **Tickets 1 and 2** are built, reviewed and pushed. The owner reports that the page is deployed on Vercel. The address is not recorded here.
 - **Ticket 3** is finished. The owner tried drawing, said it is smooth, and decided to continue.
 - **Ticket 4** is finished and committed. The live test passed against the real server, and its `autotest` entries were deleted. Each new run leaves more; ask the owner before deleting them. The owner tried it and says it seems to work.
+- **Ticket 5** is built and reviewed, with approval for creating drawings added. Its database part is live. The live test has not been run.
 - **Supabase:** the owner chose one existing project, `tpdngjniapvciaykeozw`, which also holds an unrelated trading app. **Never touch its other tables, functions or jobs.** Ours are all `draw_*`. Read the comments in ticket 4 before any database work.
 - **Expo and Firebase:** no projects have been created. Firebase is the optional ticket 18.
 
 ## Next steps
 
-1. **Ticket 5,** inviting a friend. First ask whether only approved people may create drawings (see the end of ticket 4).
+1. **Run the live test** for ticket 5 once the owner agrees. The end of ticket 5 says how. Then remove the `autotest` entries it leaves, if the owner agrees.
+2. **The owner pushes** and tries an invite between two phones.
+3. **Ticket 6,** shared strokes.
 
 ## How the owner wants to work
 
@@ -45,9 +48,9 @@ Run these in `web/`:
 | `npm run serve:lan` | Serves the page to phones on the same Wi-Fi |
 
 - On a new machine, run `npm install` and `npx playwright install chromium webkit` first.
-- Eight skipped tests are expected: six that run only in Chromium, and the live test in both browsers.
+- Nine skipped tests are expected: seven that run only in Chromium, and the live test in both browsers.
 - Open `/?local` for the canvas alone, with nothing saved.
-- Database checks: run `supabase/tests/draw_access.sql` and `draw_limits.sql`. The error "ALL PASSED" means success.
+- Database checks: run each file in `supabase/tests/`. The error "ALL PASSED" means success.
 - Docker is not installed, so there is no local Supabase.
 - Tests go through the built page, not through internal functions. The spec explains why.
 - In this setup a shell command is sometimes refused because a hook rewrote it. Send it again exactly as the message shows it.
