@@ -1,6 +1,6 @@
 # Handoff: shared drawing widget
 
-Updated 2026-12-17, after ticket 5 was built and reviewed. Check `git log`, `git status` and the ticket files first, because they are newer than this page.
+Updated 2026-12-18, after ticket 6 was built, reviewed and its database part applied. Check `git log`, `git status` and the ticket files first, because they are newer than this page.
 
 ## What this is
 
@@ -20,6 +20,7 @@ A drawing canvas that a few friends share live, with an Android home-screen widg
 - **Ticket 3** is finished. The owner tried drawing, said it is smooth, and decided to continue.
 - **Ticket 4** is finished and committed. The live test passed against the real server, and its `autotest` entries were deleted. Each new run leaves more; ask the owner before deleting them. The owner tried it and says it seems to work.
 - **Ticket 5** is built and reviewed, with approval for creating drawings added. Its database part is live. The live test has not been run.
+- **Ticket 6** is built, reviewed and committed. Its database part is live and all four files in `supabase/tests/` passed on 2026-12-18. Its boxes stay unticked until it is tried on two real devices. The ticket's comments list what the review raised.
 - **Supabase:** the owner chose one existing project, `tpdngjniapvciaykeozw`, which also holds an unrelated trading app. **Never touch its other tables, functions or jobs.** Ours are all `draw_*`. Read the comments in ticket 4 before any database work.
 - **Expo and Firebase:** no projects have been created. Firebase is the optional ticket 18.
 
@@ -27,7 +28,8 @@ A drawing canvas that a few friends share live, with an Android home-screen widg
 
 1. **Run the live test** for ticket 5 once the owner agrees. The end of ticket 5 says how. Then remove the `autotest` entries it leaves, if the owner agrees.
 2. **The owner pushes** and tries an invite between two phones.
-3. **Ticket 6,** shared strokes.
+3. **Try ticket 6** on two devices, then tick its boxes.
+4. **Ticket 7,** live lines. Its Broadcast messages need the ticket 6 insert policy widened.
 
 ## How the owner wants to work
 

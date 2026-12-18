@@ -1,12 +1,16 @@
 import type { AuthError, Session } from '@supabase/supabase-js';
+import type { Stroke } from './document';
 import type { Editor } from './editor';
+import { Follower } from './follow';
 import { newId } from './ids';
+import { Live } from './live';
+import { Here, hereText } from './presence';
 import { authed, db, isNetworkProblem, rpc, say, ServerError, unwrap } from './server';
 import { applyCachedSettings, applyServerSettings, settings } from './settings';
 import { listScreen, loadingScreen, messageScreen, nicknameScreen, type DrawingRow } from './screens';
 import { approvalProblem, CODE_RULE, codeInHash, inviteProblem, readCode } from './invite';
 import { closePeople, openPeople } from './people';
-import { loadDrawing, Sync, type Problem } from './sync';
+import { loadDrawing, rowStroke, Sync, type Loaded, type Problem, type Row } from './sync';
 
 const DRAWING_HASH = /^#\/d\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const NOTE_MS = 10000;
@@ -33,6 +37,7 @@ class App {
   private shell = byId('app');
   private top = byId('top');
   private title = byId('title');
+  private hereLine = byId('here');
   private loading = byId('loading');
   private notice = byId('notice');
   private noticeText = byId('notice-text');
@@ -45,6 +50,10 @@ class App {
   private syncs = new Map<string, Sync>();
   /** The drawing on the canvas, once it has loaded. */
   private shown: Sync | null = null;
+  /** What keeps the open drawing up to date and shows who else is in it. All stop when the drawing is left. */
+  private follower: Follower | null = null;
+  private live: Live | null = null;
+  private here: Here | null = null;
   private opening: AbortController | null = null;
   private visit = 0;
   private cameFromList = false;
@@ -65,12 +74,15 @@ class App {
     byId('back').addEventListener('click', () => this.back());
     byId('people-btn').addEventListener('click', (e) => {
       const s = this.shown;
-      if (s) openPeople({ canvas: s.canvas, me: this.me, drawingName: s.name, opener: e.currentTarget as HTMLElement });
+      if (s) openPeople({ canvas: s.canvas, me: this.me, drawingName: s.name, opener: e.currentTarget as HTMLElement, here: this.here });
     });
     this.retry.addEventListener('click', () => this.syncs.forEach((s) => s.retryNow()));
     this.close.addEventListener('click', () => this.say(''));
     addEventListener('hashchange', () => this.me && void this.route());
-    addEventListener('online', () => this.syncs.forEach((s) => s.retryNow()));
+    addEventListener('online', () => {
+      this.syncs.forEach((s) => s.retryNow());
+      if (this.shown) void this.readSettings();
+    });
     addEventListener('beforeunload', (e) => {
       if ([...this.syncs.values()].some((s) => s.unsaved)) {
         e.preventDefault();
@@ -275,6 +287,8 @@ class App {
       sync = new Sync(id, name, {
         onChange: () => this.saving(),
         onRefused: (group, code) => this.refused(sync!, group, code),
+        onSaved: (stroke, position, revision, first) => this.shown === sync && this.follower?.saved(stroke, position, revision, first),
+        onUndone: (_group, revision) => this.shown === sync && this.follower?.undone(revision),
       });
       this.syncs.set(id, sync);
     }
@@ -298,26 +312,18 @@ class App {
     const waiting = this.syncs.get(id)?.pending ?? [];
     try {
       // The settings read never stops a drawing from opening: the last good row, or the built-in values, stay.
-      const settingsRead = authed(async () => unwrap(await db().from('draw_settings').select('*').limit(1).abortSignal(ctl.signal)))
-        .then((rows) => applyServerSettings(rows?.[0]))
-        .catch(() => {});
+      const settingsRead = this.readSettings(ctl.signal);
       const loaded = await authed(() => loadDrawing(id, this.me, ctl.signal));
       await settingsRead;
       if (!loaded || visit !== this.visit) return;
       const sync = this.syncFor(id, loaded.name);
-      const saved = loaded.strokes.filter((s) => !sync.isGone(s.group));
-      const have = new Set(saved.map((s) => s.id));
-      const pending = waiting.filter((s) => !have.has(s.id) && !sync.isGone(s.group));
-      const lines = loaded.mine.filter((g) => !sync.isGone(g));
-      for (const s of pending) if (!lines.includes(s.group)) lines.push(s.group);
       this.title.textContent = loaded.name;
       document.title = `${loaded.name} - Drawing`;
-      this.editor.doc.replaceAll([...saved, ...pending]);
-      this.editor.undoStack.replace(lines);
-      this.editor.refresh();
+      this.adopt(sync, loaded, waiting);
       this.shown = sync;
       this.loading.hidden = true;
       this.saving();
+      this.follow(sync, loaded.revision);
     } catch (e) {
       if (ctl.signal.aborted || visit !== this.visit) return;
       this.leave();
@@ -326,9 +332,100 @@ class App {
     }
   }
 
+  /** Reads the settings row. Failing is silent: the values already in use stay. */
+  private readSettings(signal?: AbortSignal): Promise<void> {
+    return authed(async () => {
+      const q = db().from('draw_settings').select('*').limit(1);
+      return unwrap(await (signal ? q.abortSignal(signal) : q));
+    })
+      .then((rows) => applyServerSettings(rows?.[0]))
+      .catch(() => {});
+  }
+
+  /**
+   * Puts a drawing that was read onto the canvas. Opening and reading again after a fault share
+   * this, so both keep the lines that are not saved (`extra`, which the read may not hold), leave
+   * out lines that were taken back here, and rebuild the undo list to match.
+   */
+  private adopt(sync: Sync, loaded: Loaded, extra: Stroke[]): void {
+    const saved = loaded.strokes.filter((s) => !sync.isGone(s.group));
+    const have = new Set(saved.map((s) => s.id));
+    const kept = extra.filter((s) => !have.has(s.id) && !sync.isGone(s.group));
+    const lines = loaded.mine.filter((g) => !sync.isGone(g));
+    // Unsaved lines go last, in the order they were drawn, which the old undo list still knows.
+    const drawn = this.editor.undoStack.all;
+    const rank = (g: string) => (drawn.includes(g) ? drawn.indexOf(g) : drawn.length);
+    const groups = [...new Set(kept.map((s) => s.group))].filter((g) => !lines.includes(g));
+    lines.push(...groups.sort((a, b) => rank(a) - rank(b)));
+    this.editor.doc.replaceAll([...saved, ...kept]);
+    this.editor.undoStack.replace(lines);
+    this.editor.refresh();
+  }
+
+  /** Starts keeping the open drawing up to date, from the revision it was read at. */
+  private follow(sync: Sync, revision: number): void {
+    const id = sync.canvas;
+    const follower = new Follower(id, revision, {
+      flight: () => sync.flight,
+      apply: (rows) => this.apply(sync, rows),
+      place: (stroke, position) => this.editor.doc.merge({ place: [[stroke.id, position]] }),
+      load: (signal) => authed(() => loadDrawing(id, this.me, signal)),
+      adopt: (loaded, confirmed) => {
+        const ids = new Set(confirmed.map((s) => s.id));
+        // Not saved, or saved while the read was going on: either way the read may not have them.
+        this.adopt(sync, loaded, this.editor.doc.strokes.filter((s) => s.position === undefined || ids.has(s.id)));
+      },
+    });
+    const here = new Here(id, this.me);
+    here.subscribe(() => this.showHere());
+    const live = new Live(id, this.me, {
+      announce: (message) => follower.announce(message),
+      joined: (again) => {
+        // Whatever was missed before the channel was joined, or while it was lost, shows up now.
+        follower.check();
+        if (again) {
+          void this.readSettings();
+          here.refresh();
+        }
+      },
+      present: (keys) => here.setKeys(keys),
+    });
+    this.follower = follower;
+    this.here = here;
+    this.live = live;
+    live.start();
+  }
+
+  /** Rows the database sent: lines to show and lines taken back. Lines this person took back here stay off. */
+  private apply(sync: Sync, rows: Row[]): void {
+    const put: Stroke[] = [];
+    const remove: string[] = [];
+    for (const r of rows) {
+      if (r.deleted) {
+        remove.push(r.id);
+        // A line of mine taken back on another phone or tab can no longer be undone here.
+        this.editor.undoStack.remove(r.group_id);
+        continue;
+      }
+      const s = rowStroke(r);
+      if (s && !sync.isGone(s.group)) put.push(s);
+    }
+    this.editor.doc.merge({ put, remove });
+    this.editor.refresh();
+  }
+
+  private showHere(): void {
+    this.hereLine.textContent = hereText((this.here?.others ?? []).map((p) => p.nickname));
+  }
+
   /** Stops showing the drawing. A line being drawn is dropped, so it can never land in the next drawing. */
   private leave(): void {
     this.shown = null;
+    this.follower?.stop();
+    this.live?.stop();
+    this.here?.stop();
+    this.follower = this.live = this.here = null;
+    this.showHere();
     closePeople();
     this.editor.view.abort();
     this.editor.view.stopReplay();

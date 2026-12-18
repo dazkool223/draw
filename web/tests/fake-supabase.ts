@@ -1,14 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { BrowserContext, Route } from '@playwright/test';
+import type { BrowserContext, Route, WebSocketRoute } from '@playwright/test';
 
 /**
  * A stand-in for the Supabase project, answering the page's requests inside the browser. It holds
  * one in-memory state, so several browser contexts (several people) can share it, and it follows
  * the rules and error codes of supabase/migrations/20261217120000_draw_save_drawings.sql.
- * Nothing here ever reaches the network.
+ * It also plays the part of the Realtime service on a websocket, with the messages the client
+ * library really sends and expects (protocol 2.0.0): joins that check membership from the access
+ * token, heartbeats, presence, leaving, and the database's `changed` announcement each time a
+ * drawing's revision rises. Nothing here ever reaches the network.
  */
 
 const ORIGIN = /^https:\/\/tpdngjniapvciaykeozw\.supabase\.co\//;
+const SOCKET = /^wss:\/\/tpdngjniapvciaykeozw\.supabase\.co\/realtime\/v1\/websocket/;
+const TOPIC = /^realtime:draw:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const COLOURS = ['#000000', '#e53935', '#fb8c00', '#fdd835', '#43a047', '#1e88e5', '#8e24aa', '#6d4c41'];
 
 export interface Req {
@@ -67,6 +72,23 @@ interface Canvas {
   stroke_count: number;
 }
 
+/** One phone's websocket. A person may have several, and one socket may carry several channels. */
+interface Sock {
+  ws: WebSocketRoute;
+  user: string | null;
+  /** The channels joined on this socket, by topic. */
+  topics: Map<string, { joinRef: string; canvas: string; key: string }>;
+}
+
+/** Someone tracked on a drawing's channel. `sock` is null for an entry put there by a test. */
+interface Here {
+  canvas: string;
+  sock: Sock | null;
+  key: string;
+  ref: string;
+  meta: Record<string, unknown>;
+}
+
 interface Reply {
   status: number;
   body?: unknown;
@@ -119,10 +141,31 @@ export class FakeSupabase {
   calls: Req[] = [];
   private injections: Injection[] = [];
 
+  // Realtime
+  sockets: Sock[] = [];
+  /** Every websocket the browsers opened. */
+  connections = 0;
+  /** Every join asked for, with the answer. */
+  joins: Array<{ topic: string; user: string | null; ok: boolean }> = [];
+  /** Announcements made, with whether they were sent. */
+  announcements: Array<{ canvas: string; revision: number; sent: boolean }> = [];
+  /** Joins are refused, as for a project whose migration is not applied. */
+  refuseJoins = false;
+  /** New websockets are closed as soon as they open. */
+  rejectSockets = false;
+  /** Announcements are lost: none are sent while this is on. */
+  muted = false;
+  /** The next this many announcements are lost. */
+  private dropNext = 0;
+  private cut = new Set<string>();
+  private present: Here[] = [];
+  private presenceRef = 0;
+
   // ---------------------------------------------------------------- wiring
 
   async attach(context: BrowserContext): Promise<void> {
     await context.route(ORIGIN, (route) => this.handle(route));
+    await context.routeWebSocket(SOCKET, (ws) => this.accept(ws));
   }
 
   /** Makes matching requests fail, for `times` requests (default: until cleared). */
@@ -211,7 +254,7 @@ export class FakeSupabase {
   /** Puts a stroke in a drawing the way a save would, without any checks. */
   insertStroke(canvas: string, author: string, s: Partial<StrokeRow> & Pick<StrokeRow, 'points'>): StrokeRow {
     const c = this.canvases.get(canvas)!;
-    c.revision++;
+    this.bump(c);
     c.last_position++;
     c.stroke_count++;
     const id = s.id ?? randomUUID();
@@ -243,6 +286,188 @@ export class FakeSupabase {
     this.users.delete(id);
   }
 
+  /** A friend undoes their line, as if from another phone. */
+  undoAs(canvas: string, group: string, user: string): void {
+    this.undoLine({ canvas, stroke_group: group }, user);
+  }
+
+  // ---------------------------------------------------------------- realtime, for tests
+
+  /** Cuts a person off: their requests fail, their sockets close and their joins are refused, until `restore`. */
+  cutOff(user: string): void {
+    this.cut.add(user);
+    this.sockets.filter((s) => s.user === user).forEach((s) => s.ws.close());
+  }
+
+  restore(user: string): void {
+    this.cut.delete(user);
+  }
+
+  /** Loses the next `n` announcements. */
+  dropAnnouncements(n: number): void {
+    this.dropNext = n;
+  }
+
+  /** Closes every websocket from the server's side, as a restart would. */
+  closeSockets(): void {
+    this.sockets.slice().forEach((s) => s.ws.close({ code: 1012, reason: 'restart' }));
+  }
+
+  /** Closes every channel on a drawing but not the sockets, as when the access token runs out on the server. */
+  closeChannels(canvas?: string): void {
+    for (const s of this.sockets)
+      for (const [topic, t] of [...s.topics]) if (!canvas || t.canvas === canvas) this.closeTopic(s, topic);
+  }
+
+  /** The people who have this drawing's channel joined, by key. */
+  keysHere(canvas: string): string[] {
+    return this.present.filter((p) => p.canvas === canvas).map((p) => p.key);
+  }
+
+  /** Channels joined on a drawing now. */
+  joined(canvas: string): number {
+    return this.sockets.reduce((n, s) => n + [...s.topics.values()].filter((t) => t.canvas === canvas).length, 0);
+  }
+
+  /** Somebody who is not a member shows up on the channel, as a hostile phone would make it. */
+  spoofPresence(canvas: string, key: string): void {
+    this.track(null, canvas, key, {});
+  }
+
+  /** A drawing's revision rises: the announcement goes to everybody on its channel, in the same step. */
+  private bump(c: Canvas): void {
+    c.revision++;
+    const lost = this.muted || this.dropNext > 0;
+    if (this.dropNext > 0) this.dropNext--;
+    this.announcements.push({ canvas: c.id, revision: c.revision, sent: !lost });
+    if (lost) return;
+    this.announceRaw(c.id, { revision: c.revision, id: randomUUID() });
+  }
+
+  /** Sends a `changed` message with any payload at all to everybody on the drawing's channel. */
+  announceRaw(canvas: string, payload: unknown): void {
+    // What the real service sends for realtime.send: a binary user broadcast, with an id it adds.
+    const topic = Buffer.from(`realtime:draw:${canvas}`);
+    const event = Buffer.from('changed');
+    const body = Buffer.from(JSON.stringify(payload ?? null));
+    const frame = Buffer.concat([Buffer.from([4, topic.length, event.length, 0, 1]), topic, event, body]);
+    for (const s of this.sockets) if (s.topics.has(topic.toString())) this.send(s, () => s.ws.send(frame));
+  }
+
+  private send(s: Sock, how: () => void): void {
+    try {
+      how();
+    } catch {
+      // The socket is already gone.
+    }
+  }
+
+  private push(s: Sock, joinRef: string | null, ref: string | null, topic: string, event: string, payload: unknown): void {
+    this.send(s, () => s.ws.send(JSON.stringify([joinRef, ref, topic, event, payload])));
+  }
+
+  private accept(ws: WebSocketRoute): void {
+    this.connections++;
+    const sock: Sock = { ws, user: null, topics: new Map() };
+    if (this.rejectSockets) {
+      ws.close({ code: 1013, reason: 'try again later' });
+      return;
+    }
+    this.sockets.push(sock);
+    ws.onClose(() => {
+      this.sockets = this.sockets.filter((s) => s !== sock);
+      for (const topic of [...sock.topics.keys()]) this.leaveTopic(sock, topic);
+    });
+    ws.onMessage((raw) => {
+      if (typeof raw !== 'string') return;
+      const [joinRef, ref, topic, event, payload] = JSON.parse(raw);
+      this.message(sock, joinRef, ref, topic, event, payload ?? {});
+    });
+  }
+
+  private message(sock: Sock, joinRef: string | null, ref: string | null, topic: string, event: string, payload: any): void {
+    const reply = (status: 'ok' | 'error', response: unknown = {}) => this.push(sock, joinRef, ref, topic, 'phx_reply', { status, response });
+    if (topic === 'phoenix' && event === 'heartbeat') return this.push(sock, null, ref, 'phoenix', 'phx_reply', { status: 'ok', response: {} });
+    const joined = sock.topics.get(topic);
+    switch (event) {
+      case 'phx_join': {
+        const canvas = TOPIC.exec(topic)?.[1] ?? '';
+        const who = this.who(String(payload.access_token ?? ''));
+        sock.user = who.user;
+        // A private channel: only a signed-in member who has not been cut off may join.
+        const ok = !this.refuseJoins && !!canvas && payload.config?.private === true && !!who.user && !this.cut.has(who.user) && this.member(canvas, who.user);
+        this.joins.push({ topic, user: who.user, ok });
+        if (who.user && this.cut.has(who.user)) return sock.ws.close();
+        if (!ok) return reply('error', { reason: 'Unauthorized: You do not have permissions to read from this Channel topic' });
+        // Joining again on the same socket starts from nothing, as a new channel process does.
+        if (joined) this.leaveTopic(sock, topic);
+        sock.topics.set(topic, { joinRef: joinRef!, canvas, key: payload.config?.presence?.key || randomUUID() });
+        reply('ok', { postgres_changes: [] });
+        const state: Record<string, { metas: unknown[] }> = {};
+        for (const p of this.present.filter((x) => x.canvas === canvas)) (state[p.key] ??= { metas: [] }).metas.push({ ...p.meta, phx_ref: p.ref });
+        this.push(sock, joinRef, null, topic, 'presence_state', state);
+        return;
+      }
+      case 'presence': {
+        if (!joined) return;
+        if (payload.event === 'track') this.track(sock, joined.canvas, joined.key, payload.payload ?? {});
+        else if (payload.event === 'untrack') this.untrack(sock, topic);
+        return reply('ok');
+      }
+      case 'access_token': {
+        if (!joined) return;
+        const who = this.who(String(payload.access_token ?? ''));
+        sock.user = who.user;
+        // The service closes a channel whose token is no longer good, and does not join it again.
+        if (!who.user || this.cut.has(who.user)) return this.closeTopic(sock, topic);
+        return reply('ok');
+      }
+      case 'phx_leave':
+        if (!joined) return reply('ok');
+        this.leaveTopic(sock, topic);
+        reply('ok');
+        this.push(sock, joinRef, null, topic, 'phx_close', {});
+        return;
+      default:
+        // Phones may show they are here but may not announce anything.
+        return reply('error', { reason: 'not allowed' });
+    }
+  }
+
+  private track(sock: Sock | null, canvas: string, key: string, meta: Record<string, unknown>): void {
+    const topic = `realtime:draw:${canvas}`;
+    this.present = this.present.filter((p) => !(p.sock === sock && p.canvas === canvas && p.key === key && sock !== null));
+    const entry: Here = { canvas, sock, key, ref: String(++this.presenceRef), meta };
+    this.present.push(entry);
+    this.diff(topic, { joins: { [key]: { metas: [{ ...meta, phx_ref: entry.ref }] } }, leaves: {} });
+  }
+
+  private untrack(sock: Sock, topic: string): void {
+    const gone = this.present.filter((p) => p.sock === sock && `realtime:draw:${p.canvas}` === topic);
+    this.present = this.present.filter((p) => !gone.includes(p));
+    for (const p of gone) this.diff(topic, { joins: {}, leaves: { [p.key]: { metas: [{ ...p.meta, phx_ref: p.ref }] } } });
+  }
+
+  private leaveTopic(sock: Sock, topic: string): void {
+    this.untrack(sock, topic);
+    sock.topics.delete(topic);
+  }
+
+  private closeTopic(sock: Sock, topic: string): void {
+    const t = sock.topics.get(topic);
+    if (!t) return;
+    this.leaveTopic(sock, topic);
+    this.push(sock, t.joinRef, null, topic, 'phx_close', {});
+  }
+
+  /** Tells everybody on the channel who came and who left. */
+  private diff(topic: string, payload: unknown): void {
+    for (const s of this.sockets) {
+      const t = s.topics.get(topic);
+      if (t) this.push(s, t.joinRef, null, topic, 'presence_diff', payload);
+    }
+  }
+
   // ---------------------------------------------------------------- requests
 
   private async handle(route: Route): Promise<void> {
@@ -272,6 +497,10 @@ export class FakeSupabase {
     req.user = who.user;
     this.calls.push(req);
 
+    if (req.user && this.cut.has(req.user)) {
+      await route.abort('failed').catch(() => {});
+      return;
+    }
     const inj = this.injections.find((i) => i.hits < i.times && i.when(req));
     if (inj) inj.hits++;
     const fault = inj?.fault;
@@ -564,7 +793,7 @@ export class FakeSupabase {
     const canvas = this.canvases.get(a.canvas)!;
     const hit = this.strokes.filter((s) => s.canvas_id === a.canvas && s.group_id === a.stroke_group && s.author_id === me && !s.deleted);
     if (!hit.length) return { status: 200, body: canvas.revision };
-    canvas.revision++;
+    this.bump(canvas);
     canvas.stroke_count -= hit.length;
     for (const s of hit) Object.assign(s, { deleted: true, points: [], revision: canvas.revision });
     return { status: 200, body: canvas.revision };

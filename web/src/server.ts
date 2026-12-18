@@ -47,6 +47,24 @@ const unreachable = () =>
 
 let client: SupabaseClient | null = null;
 
+/** Waits before the live socket is opened again, in units of `liveRetryMs`, by how many tries have failed in a row. */
+const SOCKET_WAITS = [1, 2, 5, 10, 30, 60];
+let lastReconnect = 0;
+let quick = 0;
+
+/**
+ * The library counts a socket that opened as a fresh start, so a server that accepts the
+ * connection and drops it at once would be tried every first wait. Reconnects that follow each
+ * other closely are counted as failures too, so such a server is asked less and less often.
+ */
+function socketWait(tries: number): number {
+  const unit = settings.liveRetryMs;
+  const now = Date.now();
+  quick = now - lastReconnect < 20 * unit ? quick + 1 : 0;
+  lastReconnect = now;
+  return SOCKET_WAITS[Math.min(Math.max(tries, quick) - 1, SOCKET_WAITS.length - 1)] * unit;
+}
+
 /** Made on first use, so a page opened with ?local never touches the network. */
 export function db(): SupabaseClient {
   client ??= createClient(SUPABASE_URL, SUPABASE_KEY, {
@@ -55,6 +73,7 @@ export function db(): SupabaseClient {
     db: { retry: false },
     // The page's own #/d/<id> hash is not a sign-in link.
     auth: { detectSessionInUrl: false },
+    realtime: { reconnectAfterMs: socketWait },
   });
   return client;
 }

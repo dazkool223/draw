@@ -63,6 +63,7 @@ export function mountEditor(): Editor {
     () => (view.replaying ? view.stopReplay() : view.startReplay()),
   );
   doc.onChange((c) => {
+    // Only a line this person drew is an 'add'. Lines from the database arrive as a 'merge' and are never saved again.
     if (c.type === 'add') hooks.onStroke?.(c.stroke);
     refresh();
   });

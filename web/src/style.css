@@ -95,8 +95,14 @@ button.action:disabled { opacity: 0.35; cursor: default; }
 }
 #top { flex: none; }
 #bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 0; min-height: 48px; }
+#heading { flex: 1; min-width: 0; }
 #bar h1 {
-  flex: 1; min-width: 0; margin: 0; font-size: 17px; font-weight: 600;
+  margin: 0; font-size: 17px; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* Always as tall as its line, so the bar and the paper keep their size when it fills and empties. */
+#here {
+  margin: 0; height: 16px; font-size: 13px; line-height: 16px; opacity: 0.75;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 button.text, .page button {
@@ -148,9 +154,14 @@ body.drawing #notice { top: calc(var(--safe-t) + 56px); }
 @media (orientation: landscape) and (max-height: 600px) {
   #top { width: 84px; padding: 4px 0 0 4px; }
   #bar { flex-direction: column; align-items: flex-start; padding: 0; gap: 0; }
+  #heading { width: 100%; }
   #bar h1 {
     font-size: 14px; white-space: normal; overflow-wrap: anywhere; padding: 0 8px; width: 100%;
     display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical;
+  }
+  #here {
+    height: 48px; padding: 0 8px; white-space: normal; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
   }
   body.drawing #notice { top: calc(var(--safe-t) + 8px); left: calc(var(--safe-l) + 92px); right: calc(var(--safe-r) + 158px); }
 }

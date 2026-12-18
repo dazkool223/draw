@@ -3,10 +3,35 @@ import { UNDO_LIMIT } from './undo';
 import { ServerError, db, refreshSession, rpc, unwrap } from './server';
 import { settings } from './settings';
 
-const PAGE = 1000;
+export const PAGE = 1000;
+
+/** The columns of a stroke row that the page reads. */
+export const STROKE_COLUMNS = 'id,group_id,part,kind,colour,width,points,position,revision,deleted';
+
+/** A stroke row as the database sends it. Typed loosely: it is checked before use. */
+export interface Row {
+  id: string;
+  group_id: string;
+  part: number;
+  kind: 'pen' | 'eraser';
+  colour: string;
+  width: number;
+  points: number[];
+  position: number;
+  revision: number;
+  deleted: boolean;
+}
+
+/** The stroke a row holds, or null when the row is not a usable saved stroke. */
+export function rowStroke(r: Row): Stroke | null {
+  if (r.deleted || !Array.isArray(r.points) || r.points.length < 3 || !Number.isSafeInteger(r.position)) return null;
+  return { id: r.id, group: r.group_id, part: r.part, kind: r.kind, colour: r.colour, width: r.width, points: r.points, position: r.position };
+}
 
 export interface Loaded {
   name: string;
+  /** The drawing's revision, read before its lines, so a change made during the read is fetched afterwards. */
+  revision: number;
   /** The saved lines in the order the database gave them. */
   strokes: Stroke[];
   /** This person's last lines, oldest first. */
@@ -20,7 +45,7 @@ export interface Loaded {
  */
 export async function loadDrawing(canvas: string, me: string, signal: AbortSignal): Promise<Loaded | null> {
   try {
-    const named = unwrap(await db().from('draw_canvases').select('name').eq('id', canvas).limit(1).abortSignal(signal));
+    const named = unwrap(await db().from('draw_canvases').select('name,revision').eq('id', canvas).limit(1).abortSignal(signal));
     if (!named?.length) throw new ServerError('refused', 'not_found');
     const strokes: Stroke[] = [];
     let last = -1;
@@ -28,7 +53,7 @@ export async function loadDrawing(canvas: string, me: string, signal: AbortSigna
       const rows = unwrap(
         await db()
           .from('draw_strokes')
-          .select('id,group_id,part,kind,colour,width,points,position')
+          .select(STROKE_COLUMNS)
           .eq('canvas_id', canvas)
           .eq('deleted', false)
           .gt('position', last)
@@ -37,7 +62,8 @@ export async function loadDrawing(canvas: string, me: string, signal: AbortSigna
           .abortSignal(signal),
       );
       for (const r of rows ?? []) {
-        strokes.push({ id: r.id, group: r.group_id, part: r.part, kind: r.kind, colour: r.colour, width: r.width, points: r.points });
+        const s = rowStroke(r);
+        if (s) strokes.push(s);
         last = r.position;
       }
       if ((rows?.length ?? 0) < PAGE) break;
@@ -58,14 +84,15 @@ export async function loadDrawing(canvas: string, me: string, signal: AbortSigna
     if (signal.aborted) return null;
     const shown = new Set(strokes.map((s) => s.group));
     const mine = (lines ?? []).map((l) => l.group_id as string).filter((g) => shown.has(g)).reverse();
-    return { name: named[0].name, strokes, mine };
+    if (!Number.isSafeInteger(named[0].revision)) throw new ServerError('refused', 'bad_reply');
+    return { name: named[0].name, revision: named[0].revision, strokes, mine };
   } catch (e) {
     if (signal.aborted) return null;
     throw e;
   }
 }
 
-type Item = { kind: 'save'; stroke: Stroke; sent: boolean } | { kind: 'undo'; group: string };
+type Item = { kind: 'save'; stroke: Stroke; sent: boolean; tries: number } | { kind: 'undo'; group: string };
 const groupOf = (i: Item) => (i.kind === 'save' ? i.stroke.group : i.group);
 
 export type Problem = 'unreachable' | 'rate' | 'signed-out';
@@ -75,6 +102,13 @@ export interface SyncEvents {
   onChange(): void;
   /** The server refused a line for good: it and the rest of its parts are gone from the queue. */
   onRefused(group: string, code: string): void;
+  /**
+   * The server confirmed a part, with the place and revision it holds for it. `first` is true when
+   * it was the very first request for this part, so the numbers are those of this save and no other.
+   */
+  onSaved?(stroke: Stroke, position: number, revision: number, first: boolean): void;
+  /** The server answered an undo with the drawing's revision, which may be another person's change. */
+  onUndone?(group: string, revision: number): void;
 }
 
 /**
@@ -90,6 +124,7 @@ export class Sync {
   /** Groups undone or refused this visit. They never come back, whatever an older read of the drawing says. */
   private gone = new Set<string>();
   private running = false;
+  private inFlight: Promise<void> | null = null;
   private wake: (() => void) | null = null;
   private failures = 0;
   private refreshed = false;
@@ -106,12 +141,17 @@ export class Sync {
     return this.queue.flatMap((i) => (i.kind === 'save' ? [i.stroke] : []));
   }
 
+  /** Settles when the request on its way now has been answered, or null when none is. */
+  get flight(): Promise<void> | null {
+    return this.inFlight;
+  }
+
   isGone(group: string): boolean {
     return this.gone.has(group);
   }
 
   save(stroke: Stroke): void {
-    this.queue.push({ kind: 'save', stroke, sent: false });
+    this.queue.push({ kind: 'save', stroke, sent: false, tries: 0 });
     this.changed();
     void this.pump();
   }
@@ -156,23 +196,48 @@ export class Sync {
     try {
       while (this.queue.length && this.problem !== 'signed-out') {
         const item = this.queue[0];
-        if (item.kind === 'save') item.sent = true;
+        let reply: unknown;
+        let first = false;
+        if (item.kind === 'save') {
+          item.sent = true;
+          first = item.tries++ === 0;
+        }
+        const request = item.kind === 'save' ? this.send(item.stroke) : rpc('draw_undo_line', { canvas: this.canvas, stroke_group: item.group });
+        this.inFlight = request.then(
+          () => {},
+          () => {},
+        );
         try {
-          await (item.kind === 'save' ? this.send(item.stroke) : rpc('draw_undo_line', { canvas: this.canvas, stroke_group: item.group }));
+          reply = await request;
         } catch (e) {
           if (!(e instanceof ServerError)) throw e;
+          this.inFlight = null;
           await this.failed(item, e);
           continue;
         }
+        this.inFlight = null;
         if (item.kind === 'save') this.confirmed.add(item.stroke.group);
         this.queue.shift();
         this.failures = 0;
         this.refreshed = false;
         this.problem = null;
         this.changed();
+        this.answered(item, reply, first);
       }
     } finally {
       this.running = false;
+    }
+  }
+
+  /** Passes on what the server said about a confirmed item, if it said it in the expected form. */
+  private answered(item: Item, reply: unknown, first: boolean): void {
+    if (item.kind === 'undo') {
+      if (typeof reply === 'number' && Number.isSafeInteger(reply)) this.events.onUndone?.(item.group, reply);
+      return;
+    }
+    const r = (Array.isArray(reply) ? reply[0] : null) as { saved_position?: unknown; saved_revision?: unknown } | null;
+    if (Number.isSafeInteger(r?.saved_position) && Number.isSafeInteger(r?.saved_revision)) {
+      this.events.onSaved?.(item.stroke, r!.saved_position as number, r!.saved_revision as number, first);
     }
   }
 

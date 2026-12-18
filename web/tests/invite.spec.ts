@@ -298,7 +298,7 @@ test.describe('people in a drawing', () => {
     await closePeople(bob);
     await openPeople(ann);
     await expect(people(ann).locator('.people li').nth(0)).toHaveText(/Ann\s*creator\s*you/);
-    await expect(people(ann).locator('.people li').nth(1)).toHaveText(/^Bob$/);
+    await expect(people(ann).locator('.people li').nth(1)).toHaveText(/^Bob\s*here now$/);
     expect(members(id)).toHaveLength(2);
   });
 
