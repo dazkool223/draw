@@ -19,6 +19,12 @@ export const settings = {
   rateWaitMs: 4000,
   /** Unsaved work shows a status only after this long. */
   statusDelayMs: 1000,
+  /** An open drawing compares its revision with the database this often while the page is visible. */
+  followMs: 30000,
+  /** The longest a fetch waits for a save's answer, which usually makes the fetch unnecessary. */
+  holdMs: 1000,
+  /** The shortest wait before the live channel is joined again; later waits are multiples of it. */
+  liveRetryMs: 1000,
 };
 
 // ?name=value overrides any of the above, so tests can force a split or a short replay.

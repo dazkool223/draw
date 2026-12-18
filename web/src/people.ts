@@ -1,5 +1,6 @@
 import { h } from './screens';
 import { inviteLink, rememberInvite, rememberedInvite, showCode, type MadeInvite } from './invite';
+import type { Here } from './presence';
 import { authed, db, rpc, say, unwrap } from './server';
 
 interface Person {
@@ -14,6 +15,8 @@ interface Opts {
   drawingName: string;
   /** The button that opened the panel, which gets the focus back. */
   opener: HTMLElement;
+  /** Who else has the drawing open; the panel marks them and keeps the marks up to date while it is open. */
+  here: Here | null;
 }
 
 const dialog = () => document.getElementById('people') as HTMLDialogElement;
@@ -39,7 +42,15 @@ export function openPeople(o: Opts): void {
   const heading = h('h2', { id: 'people-title', tabindex: '-1' }, 'People');
   dlg.setAttribute('aria-labelledby', 'people-title');
   dlg.replaceChildren(heading, body, h('div', { class: 'actions' }, close));
-  dlg.addEventListener('close', () => o.opener.focus(), { once: true });
+  const stop = o.here?.subscribe(() => markHere(body, o.here!));
+  dlg.addEventListener(
+    'close',
+    () => {
+      stop?.();
+      o.opener.focus();
+    },
+    { once: true },
+  );
   dlg.showModal();
   heading.focus();
   void load(o, body, dlg);
@@ -64,6 +75,7 @@ async function load(o: Opts, body: HTMLElement, dlg: HTMLDialogElement): Promise
       : null;
     if (!dlg.open) return;
     body.replaceChildren(peopleList(people, o.me), ...(mayInvite ? [invitePart(o, body, dlg, invite)] : []));
+    if (o.here) markHere(body, o.here);
   } catch (e) {
     if (!dlg.open) return;
     const again = h('button', { type: 'button' }, 'Try again');
@@ -75,12 +87,22 @@ async function load(o: Opts, body: HTMLElement, dlg: HTMLDialogElement): Promise
 function peopleList(people: Person[], me: string): HTMLElement {
   const list = h('ul', { class: 'people', 'aria-label': 'People in this drawing' });
   for (const p of people) {
-    const li = h('li', null, h('span', { class: 'nick' }, p.nickname));
+    const li = h('li', { 'data-id': p.id }, h('span', { class: 'nick' }, p.nickname));
     if (p.creator) li.append(h('span', { class: 'tag' }, 'creator'));
     if (p.id === me) li.append(h('span', { class: 'tag' }, 'you'));
     list.append(li);
   }
   return list;
+}
+
+/** Gives each person who is here now a tag, and takes it from those who left. */
+function markHere(body: HTMLElement, here: Here): void {
+  for (const li of body.querySelectorAll<HTMLElement>('.people li[data-id]')) {
+    const tag = li.querySelector('.here');
+    const now = here.has(li.dataset.id ?? '');
+    if (now && !tag) li.append(h('span', { class: 'tag here' }, 'here now'));
+    else if (!now) tag?.remove();
+  }
 }
 
 interface Row {

@@ -1,4 +1,4 @@
-import { CANVAS_UNITS, Document, type Stroke } from './document';
+import { CANVAS_UNITS, Document, type DocChange, type Stroke } from './document';
 import { clampUnit, drawStroke } from './ink';
 import { newId } from './ids';
 import { Replayer } from './replay';
@@ -28,6 +28,18 @@ const PAPER = '#ffffff';
 // A long line in progress is baked into an offscreen canvas in chunks this long, so each frame
 // reshapes only the newest few hundred points instead of the whole stroke.
 const LIVE_CHUNK = 300;
+
+/** The box a stroke's points lie in, in canvas units, and the half width that its ink adds around it. */
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+  half: number;
+}
+
+// Anti-aliasing paints a pixel or two beyond the line itself.
+const FRINGE_PX = 3;
 
 /** Two stacked canvases: finished strokes cached on one, only the stroke in progress redrawn on the other. */
 export class CanvasView {
@@ -67,10 +79,7 @@ export class CanvasView {
     this.ring.hidden = true;
     host.appendChild(this.ring);
     this.replayer = new Replayer(host, this.live);
-    doc.onChange((c) => {
-      if (c.type === 'add') drawStroke(this.cacheCtx, c.stroke, this.scale);
-      else this.redrawAll();
-    });
+    doc.onChange((c) => this.docChanged(c));
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
     this.bindInput();
@@ -119,6 +128,61 @@ export class CanvasView {
     this.redrawAll();
     this.replayer.resize(px, this.scale);
     this.scheduleLive();
+  }
+
+  private boxes = new WeakMap<Stroke, Box>();
+
+  private box(s: Stroke): Box {
+    let b = this.boxes.get(s);
+    if (!b) {
+      b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, half: s.width / 2 };
+      for (let i = 0; i + 1 < s.points.length; i += 3) {
+        b.x0 = Math.min(b.x0, s.points[i]);
+        b.x1 = Math.max(b.x1, s.points[i]);
+        b.y0 = Math.min(b.y0, s.points[i + 1]);
+        b.y1 = Math.max(b.y1, s.points[i + 1]);
+      }
+      this.boxes.set(s, b);
+    }
+    return b;
+  }
+
+  /** True when the ink of two strokes could share a pixel. */
+  private touch(a: Stroke, b: Stroke): boolean {
+    const p = this.box(a);
+    const q = this.box(b);
+    const reach = p.half + q.half + (2 * FRINGE_PX) / this.scale;
+    return p.x0 - q.x1 <= reach && q.x0 - p.x1 <= reach && p.y0 - q.y1 <= reach && q.y0 - p.y1 <= reach;
+  }
+
+  private docChanged(c: DocChange): void {
+    if (c.type === 'add') drawStroke(this.cacheCtx, c.stroke, this.scale);
+    else if (c.type === 'merge' && !c.removed.length) this.merged(c.added, c.flipped);
+    else this.redrawAll();
+  }
+
+  /**
+   * Lines that arrive from the database. Where the order of lines matters only if their ink can
+   * overlap, so the picture is drawn again only when two lines that overlap swapped places or a
+   * new line landed under one it overlaps. Otherwise the picture is already right, or the new
+   * lines can be painted straight on, and it comes out the same as a fresh load of the same lines.
+   * Only the cache is touched, never the line in progress.
+   */
+  private merged(added: Stroke[], flipped: Array<[Stroke, Stroke]>): void {
+    let again = flipped.some(([a, b]) => this.touch(a, b));
+    if (!again && added.length) {
+      const fresh = new Set(added);
+      const list = this.doc.strokes;
+      // Walking down from the top, the lines still to be passed are the ones above the new line.
+      const above: Stroke[] = [];
+      for (let i = list.length - 1; i >= 0 && !again; i--) {
+        const s = list[i];
+        if (fresh.has(s)) again = above.some((o) => this.touch(s, o));
+        else above.push(s);
+      }
+    }
+    if (again) this.redrawAll();
+    else for (const s of added) drawStroke(this.cacheCtx, s, this.scale);
   }
 
   private redrawAll(): void {

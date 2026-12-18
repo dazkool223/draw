@@ -24,6 +24,11 @@ export class UndoStack {
     this.ids = ids.slice(-UNDO_LIMIT);
   }
 
+  /** The lines in the order they were drawn, oldest first. */
+  get all(): readonly string[] {
+    return this.ids;
+  }
+
   get canUndo(): boolean {
     return this.ids.length > 0;
   }
