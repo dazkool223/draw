@@ -1,7 +1,7 @@
 import { Document, type Stroke } from './document';
 import { CanvasView } from './canvas-view';
 import type { LineHooks } from './line-sender';
-import { buildToolbar, type ToolState } from './toolbar';
+import { buildToolbar, type Toolbar, type ToolState } from './toolbar';
 import { UndoStack } from './undo';
 import { mountStats, recordRaw } from './stats';
 
@@ -21,6 +21,7 @@ export interface Editor {
   undoStack: UndoStack;
   hooks: EditorHooks;
   refresh(): void;
+  addClear: Toolbar['addClear'];
 }
 
 /** Builds the canvas and toolbar inside the page's #paper and #toolbar. */
@@ -96,5 +97,5 @@ export function mountEditor(): Editor {
     stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom),
   );
 
-  return { doc, view, undoStack, hooks, refresh };
+  return { doc, view, undoStack, hooks, refresh, addClear: toolbar.addClear };
 }

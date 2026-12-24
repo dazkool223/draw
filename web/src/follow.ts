@@ -13,9 +13,19 @@ export interface FollowHost {
   place(stroke: Stroke, position: number): void;
   /** Reads the whole drawing again; resolves with null when it was aborted. */
   load(signal: AbortSignal): Promise<Loaded | null>;
+  /** Takes away a line of this person that is on the canvas but not yet confirmed there. */
+  drop(stroke: Stroke): void;
+  /** The drawing was cleared while it was open. */
+  cleared(): void;
   /** Replaces the drawing with what was read, keeping what is not saved and what was confirmed meanwhile. */
   adopt(loaded: Loaded, confirmed: Stroke[]): void;
 }
+
+/**
+ * The server forgets undone and cleared lines after 7 days. A phone that was not up to date for
+ * longer than this would never hear of them, so it reads the whole drawing again.
+ */
+const AWAY_MS = 6 * 24 * 60 * 60 * 1000;
 
 /**
  * Keeps one open drawing up to date from a known revision. Everything it learns comes from the
@@ -36,7 +46,8 @@ export class Follower {
   private recent: Stroke[] | null = null;
   private timer = 0;
 
-  constructor(private canvas: string, revision: number, private host: FollowHost) {
+  /** `upToDate` is Date.now() when the drawing's read was asked for. */
+  constructor(private canvas: string, revision: number, private upToDate: number, private host: FollowHost) {
     this.revision = revision;
     this.target = revision;
     this.timer = window.setInterval(() => !document.hidden && this.check(), settings.followMs);
@@ -75,8 +86,15 @@ export class Follower {
   };
 
   /** The server confirmed a save. A first attempt that came next in line needs no fetch at all. */
-  saved(stroke: Stroke, position: number, revision: number, first: boolean): void {
+  saved(stroke: Stroke, position: number, revision: number, first: boolean, deleted: boolean): void {
     if (this.ctl.signal.aborted) return;
+    // Undone or cleared since, or the canvas is already past this save and does not hold the line:
+    // either way the copy waiting here is not in the drawing. A later row may still bring it back.
+    if (deleted || revision <= this.revision) {
+      this.host.drop(stroke);
+      this.learn(revision);
+      return;
+    }
     this.host.place(stroke, position);
     if (this.recent) {
       this.recent.push(stroke);
@@ -86,8 +104,11 @@ export class Follower {
     else this.learn(revision);
   }
 
-  /** The server answered an undo. The number may belong to somebody else's change, so it only ever prompts a fetch. */
-  undone(revision: number): void {
+  /**
+   * The server answered an undo, a clear or a restore. The number may belong to somebody else's
+   * change, so it only ever prompts a fetch.
+   */
+  heard(revision: number): void {
     if (!this.ctl.signal.aborted && !this.recent) this.learn(revision);
   }
 
@@ -132,7 +153,14 @@ export class Follower {
     await this.hold();
     const wanted = this.target;
     if (signal.aborted || wanted <= this.revision) return;
+    // Asked here, right before the read: a check sent before the phone slept may be answered after.
+    // By the clock on the wall, which also runs while the phone sleeps.
+    if (Date.now() - this.upToDate > AWAY_MS) {
+      this.reloadWanted = true;
+      return;
+    }
     const from = this.revision;
+    const asked = Date.now();
     const rows = unwrapRows(
       await authed(async () =>
         unwrap(
@@ -154,6 +182,8 @@ export class Follower {
       return;
     }
     this.host.apply(rows);
+    this.upToDate = asked;
+    if (rows.some((r) => r.deleted && r.clear_revision !== null)) this.host.cleared();
     // A single read shows every change up to the highest revision in it.
     this.revision = rows.reduce((top, r) => Math.max(top, r.revision), this.revision);
     // Anything we were told beyond what the rows showed waits for the next hint or check.
@@ -164,6 +194,7 @@ export class Follower {
   private async compare(signal: AbortSignal): Promise<void> {
     // A reply cannot be older than what we already knew when we asked.
     const known = this.revision;
+    const asked = Date.now();
     const rows = await authed(async () =>
       unwrap(await db().from('draw_canvases').select('revision').eq('id', this.canvas).limit(1).abortSignal(signal)),
     );
@@ -173,7 +204,10 @@ export class Follower {
       this.reloadWanted = true;
       return;
     }
-    if (n <= this.revision) return;
+    if (n <= this.revision) {
+      this.upToDate = asked;
+      return;
+    }
     this.target = Math.max(this.target, n);
     await this.catchUp(signal);
     if (!signal.aborted && !this.reloadWanted) this.revision = Math.max(this.revision, n);
@@ -183,9 +217,13 @@ export class Follower {
   private async reload(signal: AbortSignal): Promise<void> {
     this.recent = [];
     try {
+      const asked = Date.now();
+      const before = this.revision;
       const loaded = await this.host.load(signal);
       if (!loaded || signal.aborted) return;
       this.host.adopt(loaded, this.recent);
+      this.upToDate = asked;
+      if (loaded.clearRevision !== null && loaded.clearRevision > before) this.host.cleared();
       this.revision = this.target = loaded.revision;
       // Whatever changed while we were reading shows up in the next comparison.
       this.checkWanted = true;

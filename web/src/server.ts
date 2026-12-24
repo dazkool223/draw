@@ -138,6 +138,8 @@ export function say(e: unknown): string {
       return 'Only people the owner has approved can make drawings. Ask the owner for an approval code.';
     case 'storage_full':
       return 'The space for this test is used up. Please tell the owner.';
+    case 'cannot_restore':
+      return 'It has already been restored, or it was cleared over 24 hours ago.';
     case 'bad_name':
       return 'Names must be 1 to 40 characters.';
     case 'anonymous_provider_disabled':

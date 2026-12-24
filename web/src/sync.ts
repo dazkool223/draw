@@ -7,7 +7,7 @@ import { settings } from './settings';
 export const PAGE = 1000;
 
 /** The columns of a stroke row that the page reads. */
-export const STROKE_COLUMNS = 'id,group_id,part,kind,colour,width,points,position,revision,deleted';
+export const STROKE_COLUMNS = 'id,group_id,part,kind,colour,width,points,position,revision,deleted,clear_revision';
 
 /** A stroke row as the database sends it. Typed loosely: it is checked before use. */
 export interface Row {
@@ -21,6 +21,8 @@ export interface Row {
   position: number;
   revision: number;
   deleted: boolean;
+  /** The clear that hid this stroke, or null. */
+  clear_revision: number | null;
 }
 
 /** The stroke a row holds, or null when the row is not a usable saved stroke. */
@@ -37,6 +39,10 @@ export interface Loaded {
   strokes: Stroke[];
   /** This person's last lines, oldest first. */
   mine: string[];
+  /** The latest clear nobody has restored, or null. */
+  clearRevision: number | null;
+  /** This person's lines that it hid, which a restore would bring back. */
+  hidden: string[];
 }
 
 /**
@@ -46,7 +52,7 @@ export interface Loaded {
  */
 export async function loadDrawing(canvas: string, me: string, signal: AbortSignal): Promise<Loaded | null> {
   try {
-    const named = unwrap(await db().from('draw_canvases').select('name,revision').eq('id', canvas).limit(1).abortSignal(signal));
+    const named = unwrap(await db().from('draw_canvases').select('name,revision,clear_revision').eq('id', canvas).limit(1).abortSignal(signal));
     if (!named?.length) throw new ServerError('refused', 'not_found');
     const strokes: Stroke[] = [];
     let last = -1;
@@ -82,11 +88,34 @@ export async function loadDrawing(canvas: string, me: string, signal: AbortSigna
         .limit(UNDO_LIMIT)
         .abortSignal(signal),
     );
+    const clearRevision: number | null = named[0].clear_revision ?? null;
+    const hidden =
+      clearRevision === null
+        ? []
+        : unwrap(
+            await db()
+              .from('draw_strokes')
+              .select('group_id')
+              .eq('canvas_id', canvas)
+              .eq('author_id', me)
+              .eq('part', 0)
+              .eq('clear_revision', clearRevision)
+              .order('position', { ascending: false })
+              .limit(UNDO_LIMIT)
+              .abortSignal(signal),
+          );
     if (signal.aborted) return null;
     const shown = new Set(strokes.map((s) => s.group));
     const mine = (lines ?? []).map((l) => l.group_id as string).filter((g) => shown.has(g)).reverse();
     if (!Number.isSafeInteger(named[0].revision)) throw new ServerError('refused', 'bad_reply');
-    return { name: named[0].name, revision: named[0].revision, strokes, mine };
+    return {
+      name: named[0].name,
+      revision: named[0].revision,
+      strokes,
+      mine,
+      clearRevision,
+      hidden: (hidden ?? []).map((l) => l.group_id as string),
+    };
   } catch (e) {
     if (signal.aborted) return null;
     throw e;
@@ -108,9 +137,10 @@ export interface SyncEvents {
   /**
    * The server confirmed a part, with the place and revision it holds for it. `first` is true when
    * it was the very first request for this part, so the numbers are those of this save and no other.
-   * `sentAt` is when the request that was answered went out, by performance.now().
+   * `sentAt` is when the request that was answered went out, by performance.now(). `deleted` is true
+   * when a part sent again has been undone or cleared since.
    */
-  onSaved?(stroke: Stroke, position: number, revision: number, first: boolean, sentAt: number): void;
+  onSaved?(stroke: Stroke, position: number, revision: number, first: boolean, sentAt: number, deleted: boolean): void;
   /** The server answered an undo with the drawing's revision, which may be another person's change. */
   onUndone?(group: string, revision: number): void;
 }
@@ -128,6 +158,8 @@ export class Sync {
   private confirmed = new Set<string>();
   /** Groups undone or refused this visit. They never come back, whatever an older read of the drawing says. */
   private gone = new Set<string>();
+  /** The revision the server answered with for each part it confirmed this visit. */
+  private answers = new Map<string, number>();
   private running = false;
   private inFlight: Promise<void> | null = null;
   private wake: (() => void) | null = null;
@@ -169,6 +201,15 @@ export class Sync {
 
   isGone(group: string): boolean {
     return this.gone.has(group);
+  }
+
+  /**
+   * True when a drawing read at `revision` already tells what became of this part: the server
+   * confirmed it at or before that. A copy kept here then adds nothing, and may be a cleared line.
+   */
+  covered(id: string, revision: number): boolean {
+    const answered = this.answers.get(id);
+    return answered !== undefined && answered <= revision;
   }
 
   /** With `held`, the line waits in the queue, and nothing after it goes, until release or refuseHeld. */
@@ -299,9 +340,12 @@ export class Sync {
       if (typeof reply === 'number' && Number.isSafeInteger(reply)) this.events.onUndone?.(item.group, reply);
       return;
     }
-    const r = (Array.isArray(reply) ? reply[0] : null) as { saved_position?: unknown; saved_revision?: unknown } | null;
+    const r = (Array.isArray(reply) ? reply[0] : null) as { saved_position?: unknown; saved_revision?: unknown; saved_deleted?: unknown } | null;
     if (Number.isSafeInteger(r?.saved_position) && Number.isSafeInteger(r?.saved_revision)) {
-      this.events.onSaved?.(item.stroke, r!.saved_position as number, r!.saved_revision as number, first, sentAt);
+      const revision = r!.saved_revision as number;
+      this.answers.set(item.stroke.id, revision);
+      // Not marked as gone: a restore may bring it back, and then it arrives like any other line.
+      this.events.onSaved?.(item.stroke, r!.saved_position as number, revision, first, sentAt, r!.saved_deleted === true);
     }
   }
 

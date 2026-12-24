@@ -15,6 +15,7 @@ import { authed, db, isNetworkProblem, rpc, say, ServerError, unwrap } from './s
 import { applyCachedSettings, applyServerSettings, settings } from './settings';
 import { h, listScreen, loadingScreen, messageScreen, nicknameScreen, type DrawingRow } from './screens';
 import { approvalProblem, CODE_RULE, codeInHash, inviteProblem, readCode } from './invite';
+import { closeClear, openClear } from './clear';
 import { closePeople, openPeople } from './people';
 import { loadDrawing, rowStroke, Sync, type Loaded, type Problem, type Row } from './sync';
 
@@ -22,6 +23,7 @@ const DRAWING_HASH = /^#\/d\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 const NOTE_MS = 10000;
 /** Who last used this browser, to know whose lines are kept when the server cannot be asked. */
 const USER_KEY = 'draw.user';
+const CLEARED = 'The drawing was cleared. It can be restored for 24 hours with the Clear button.';
 const KEPT_OFFLINE = 'You are offline. Your lines are kept on this phone and sent when you are back.';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -75,6 +77,8 @@ class App {
   private again: (() => void) | null = null;
   /** The drawing on the canvas, once it has loaded. */
   private shown: Sync | null = null;
+  /** This person's lines that a clear took off the undo list, for a restore to put back. */
+  private hidden = new Set<string>();
   /** What keeps the open drawing up to date and shows who else is in it. All stop when the drawing is left. */
   private follower: Follower | null = null;
   private live: Live | null = null;
@@ -105,6 +109,7 @@ class App {
       this.sender?.drop(g);
       this.shown?.undo(g);
     };
+    this.editor.addClear((opener) => this.openClear(opener));
     byId('back').addEventListener('click', () => this.back());
     byId('people-btn').addEventListener('click', (e) => {
       const s = this.shown;
@@ -355,12 +360,12 @@ class App {
       sync = new Sync(id, name, this.outbox.for(user, id), {
         onChange: () => this.saving(),
         onRefused: (group, code) => this.refused(sync!, group, code),
-        onSaved: (stroke, position, revision, first, sentAt) => {
+        onSaved: (stroke, position, revision, first, sentAt, deleted) => {
           if (this.shown !== sync) return;
           this.place?.saved(sentAt);
-          this.follower?.saved(stroke, position, revision, first);
+          this.follower?.saved(stroke, position, revision, first, deleted);
         },
-        onUndone: (_group, revision) => this.shown === sync && this.follower?.undone(revision),
+        onUndone: (_group, revision) => this.shown === sync && this.follower?.heard(revision),
       });
       this.syncs.set(id, sync);
     }
@@ -383,6 +388,7 @@ class App {
     // reply nor the queue by the end. So what was waiting is noted before reading.
     const waiting = this.syncs.get(id)?.pending ?? [];
     try {
+      const asked = Date.now();
       // The settings read never stops a drawing from opening: the last good row, or the built-in values, stay.
       const settingsRead = this.readSettings(ctl.signal);
       const loaded = await authed(() => loadDrawing(id, this.me, ctl.signal));
@@ -395,7 +401,7 @@ class App {
       this.shown = sync;
       this.loading.hidden = true;
       this.saving();
-      this.follow(sync, loaded.revision);
+      this.follow(sync, loaded.revision, asked);
     } catch (e) {
       if (ctl.signal.aborted || visit !== this.visit) return;
       this.leave();
@@ -414,6 +420,31 @@ class App {
       .catch(() => {});
   }
 
+  private openClear(opener: HTMLElement): void {
+    const sync = this.shown;
+    if (!sync) return;
+    openClear({
+      canvas: sync.canvas,
+      opener,
+      drawn: () => this.editor.doc.strokes.length > 0,
+      seen: () => this.follower?.revision ?? 0,
+      linesSaved: () => this.linesSaved(sync),
+      // What shows on the canvas comes from the usual catch-up, as for anybody else's change.
+      changed: (revision) => this.shown === sync && this.follower?.heard(revision),
+    });
+  }
+
+  /** Waits a few seconds at most for this person's lines on a drawing to reach the server. */
+  private async linesSaved(sync: Sync): Promise<boolean> {
+    sync.retryNow();
+    const until = performance.now() + settings.clearWaitMs;
+    while (sync.pending.length) {
+      if (performance.now() >= until) return false;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return true;
+  }
+
   /**
    * Puts a drawing that was read onto the canvas. Opening and reading again after a fault share
    * this, so both keep the lines that are not saved (`extra`, which the read may not hold), leave
@@ -422,7 +453,8 @@ class App {
   private adopt(sync: Sync, loaded: Loaded, extra: Stroke[]): void {
     const saved = loaded.strokes.filter((s) => !sync.isGone(s.group));
     const have = new Set(saved.map((s) => s.id));
-    const kept = extra.filter((s) => !have.has(s.id) && !sync.isGone(s.group));
+    const kept = extra.filter((s) => !have.has(s.id) && !sync.isGone(s.group) && !sync.covered(s.id, loaded.revision));
+    for (const g of loaded.hidden) this.hidden.add(g);
     const lines = loaded.mine.filter((g) => !sync.isGone(g));
     // Unsaved lines go last, in the order they were drawn, which the old undo list still knows.
     const drawn = this.editor.undoStack.all;
@@ -435,13 +467,19 @@ class App {
   }
 
   /** Starts keeping the open drawing up to date, from the revision it was read at. */
-  private follow(sync: Sync, revision: number): void {
+  private follow(sync: Sync, revision: number, asked: number): void {
     const id = sync.canvas;
-    const follower = new Follower(id, revision, {
+    const follower = new Follower(id, revision, asked, {
       flight: () => sync.flight,
       apply: (rows) => this.apply(sync, rows),
       place: (stroke, position) => this.editor.doc.merge({ place: [[stroke.id, position]] }),
       load: (signal) => authed(() => loadDrawing(id, this.me, signal)),
+      drop: (stroke) => this.drop(stroke),
+      cleared: () => {
+        // A replay under way still holds the cleared lines, and cleared lines are not replayed.
+        this.editor.view.stopReplay();
+        this.say(CLEARED);
+      },
       adopt: (loaded, confirmed) => {
         const ids = new Set(confirmed.map((s) => s.id));
         // Not saved, or saved while the read was going on: either way the read may not have them.
@@ -528,17 +566,48 @@ class App {
     for (const r of rows) {
       if (r.deleted) {
         remove.push(r.id);
-        // A line of mine taken back on another phone or tab can no longer be undone here.
-        this.editor.undoStack.remove(r.group_id);
         continue;
       }
       const s = rowStroke(r);
       if (s && !sync.isGone(s.group)) put.push(s);
     }
     this.editor.doc.merge({ put, remove });
-    // A line taken back stops playing, even when none of it ever reached the drawing here.
-    for (const r of rows) if (r.deleted) this.editor.view.dropLine(r.group_id);
+    const left = new Set(this.editor.doc.strokes.map((s) => s.group));
+    for (const r of rows) {
+      // A line saved partly after a clear stays, with its place in the undo list.
+      if (!r.deleted || left.has(r.group_id)) continue;
+      // Only a cleared line can come back. One taken back on another phone or tab cannot.
+      if (r.clear_revision === null) this.hidden.delete(r.group_id);
+      else if (this.editor.undoStack.all.includes(r.group_id)) this.hidden.add(r.group_id);
+      this.editor.undoStack.remove(r.group_id);
+      // A line taken back stops playing, even when none of it ever reached the drawing here.
+      this.editor.view.dropLine(r.group_id);
+    }
+    this.relist(put.map((s) => s.group).filter((g) => this.hidden.has(g)));
     this.editor.refresh();
+  }
+
+  /** Takes away a line that was sent again and turns out to be undone or cleared. */
+  private drop(stroke: Stroke): void {
+    const here = this.editor.doc.strokes.find((s) => s.id === stroke.id);
+    if (!here || here.position !== undefined) return;
+    this.editor.doc.merge({ remove: [here.id] });
+    if (!this.editor.doc.strokes.some((s) => s.group === here.group)) {
+      this.hidden.add(here.group);
+      this.editor.undoStack.remove(here.group);
+    }
+    this.editor.refresh();
+  }
+
+  /** Puts restored lines of this person back in the undo list, in the order they were saved. */
+  private relist(back: string[]): void {
+    if (!back.length) return;
+    const at = new Map<string, number>();
+    for (const s of this.editor.doc.strokes) if (s.position !== undefined && !at.has(s.group)) at.set(s.group, s.position);
+    // Lines not saved yet are the newest and keep their order.
+    const place = (g: string) => at.get(g) ?? Number.MAX_SAFE_INTEGER;
+    for (const g of back) this.hidden.delete(g);
+    this.editor.undoStack.replace([...new Set([...this.editor.undoStack.all, ...back])].sort((a, b) => place(a) - place(b)));
   }
 
   private showHere(): void {
@@ -553,12 +622,14 @@ class App {
     this.place = this.sender = null;
     this.waiting = false;
     this.shown = null;
+    this.hidden.clear();
     this.follower?.stop();
     this.live?.stop();
     this.here?.stop();
     this.follower = this.live = this.here = null;
     this.showHere();
     closePeople();
+    closeClear();
     this.editor.view.abort();
     this.editor.hooks.line = undefined;
     this.editor.view.clearLines();

@@ -292,7 +292,8 @@ test.describe('drawing without a connection', () => {
     await expect.poll(() => fake.joined(id)).toBe(1);
     fake.cutOff(annId);
     await line(ann, 0.5);
-    await expect.poll(() => saves().length).toBeGreaterThan(0);
+    // The page has seen the save fail and is waiting; before that there is nothing to wake.
+    await expect(note(ann)).toContainText('not answering');
     fake.restore(annId);
     await expect.poll(() => fake.live(id).length).toBe(1);
   });

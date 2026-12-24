@@ -23,6 +23,8 @@ export const settings = {
   followMs: 30000,
   /** The longest a fetch waits for a save's answer, which usually makes the fetch unnecessary. */
   holdMs: 1000,
+  /** How long clearing waits for this person's own lines to be saved. */
+  clearWaitMs: 5000,
   /** How often the points of a line being drawn are sent. */
   updatesPerSecond: 10,
   /** How far behind another person's line is played, to absorb uneven arrival. */

@@ -4,7 +4,8 @@ import type { BrowserContext, Route, WebSocketRoute } from '@playwright/test';
 /**
  * A stand-in for the Supabase project, answering the page's requests inside the browser. It holds
  * one in-memory state, so several browser contexts (several people) can share it, and it follows
- * the rules and error codes of supabase/migrations/20261217120000_draw_save_drawings.sql.
+ * the rules and error codes of supabase/migrations/20261217120000_draw_save_drawings.sql, with
+ * clearing, restoring and the clean-up of 20261224140000_draw_clear_and_restore.sql.
  * It also plays the part of the Realtime service on a websocket, with the messages the client
  * library really sends and expects (protocol 2.0.0): joins that check membership from the access
  * token, heartbeats, presence, leaving, and the database's `changed` announcement each time a
@@ -59,6 +60,9 @@ export interface StrokeRow {
   width: number;
   points: number[];
   deleted: boolean;
+  clear_revision: number | null;
+  /** Date.now() when the stroke was undone or cleared. */
+  removed_at: number | null;
   created_at: string;
 }
 
@@ -70,6 +74,8 @@ interface Canvas {
   revision: number;
   last_position: number;
   stroke_count: number;
+  clear_revision: number | null;
+  cleared_at: string | null;
 }
 
 /** One phone's websocket. A person may have several, and one socket may carry several channels. */
@@ -223,7 +229,7 @@ export class FakeSupabase {
 
   addCanvas(owner: string, name: string): string {
     const id = randomUUID();
-    this.canvases.set(id, { id, name, created_by: owner, created_at: new Date().toISOString(), revision: 0, last_position: 0, stroke_count: 0 });
+    this.canvases.set(id, { id, name, created_by: owner, created_at: new Date().toISOString(), revision: 0, last_position: 0, stroke_count: 0, clear_revision: null, cleared_at: null });
     this.join(id, owner, 'creator');
     return id;
   }
@@ -290,6 +296,8 @@ export class FakeSupabase {
       width: s.width ?? 100,
       points: s.points,
       deleted: false,
+      clear_revision: null,
+      removed_at: null,
       created_at: new Date().toISOString(),
     };
     this.strokes.push(row);
@@ -327,6 +335,23 @@ export class FakeSupabase {
   /** Makes every place older, as time passing without a renewal would. */
   agePlaces(ms: number): void {
     for (const p of this.places) p.drawnAt -= ms;
+  }
+
+  /** Makes every clear and removal older, as time passing would. */
+  ageClears(ms: number): void {
+    for (const s of this.strokes) if (s.removed_at !== null) s.removed_at -= ms;
+    for (const c of this.canvases.values()) if (c.cleared_at !== null) c.cleared_at = new Date(Date.parse(c.cleared_at) - ms).toISOString();
+  }
+
+  /** The hourly job, draw_private.clean_up: no revision rises. */
+  cleanUp(): void {
+    const older = (s: StrokeRow, ms: number) => s.deleted && s.removed_at !== null && s.removed_at <= Date.now() - ms;
+    for (const s of this.strokes) {
+      if (!older(s, 24 * 3600000) || !s.points.length) continue;
+      s.points = [];
+      this.canvases.get(s.canvas_id)!.stroke_count--;
+    }
+    this.strokes = this.strokes.filter((s) => !(older(s, 7 * 86400000) && !s.points.length));
   }
 
   /** Makes every access token handed out so far run out, as an hour passing would. */
@@ -766,6 +791,10 @@ export class FakeSupabase {
         return this.saveStroke(a, user);
       case 'draw_undo_line':
         return this.undoLine(a, user);
+      case 'draw_clear':
+        return this.clear(a, user);
+      case 'draw_restore':
+        return this.restoreClear(a, user);
       case 'draw_use_creator_code':
         return this.useCreatorCode(a, user);
       case 'draw_new_invite':
@@ -808,6 +837,7 @@ export class FakeSupabase {
     if (this.full) return fail(403, 'storage_full');
     this.canvases.set(a.canvas, {
       id: a.canvas, name, created_by: me, created_at: new Date().toISOString(), revision: 0, last_position: 0, stroke_count: 0,
+      clear_revision: null, cleared_at: null,
     });
     this.join(a.canvas, me, 'creator');
     return { status: 204 };
@@ -895,14 +925,14 @@ export class FakeSupabase {
     const old = this.strokes.find((s) => s.id === a.stroke);
     if (old) {
       if (old.canvas_id !== a.canvas || old.author_id !== me) return fail(400, 'bad_stroke');
-      return { status: 200, body: [{ saved_position: old.position, saved_revision: old.revision }] };
+      return { status: 200, body: [{ saved_position: old.position, saved_revision: old.revision, saved_deleted: old.deleted }] };
     }
     const { stroke, stroke_group: group, part } = a;
     if (
       !stroke || !group || !Number.isInteger(part) || part < 0 || part > 1000 ||
       (part === 0) !== (stroke === group) || !this.validStroke(a.kind, a.colour, a.width, a.points)
     ) return fail(400, 'bad_stroke');
-    if (part > 0 && !this.strokes.some((s) => s.canvas_id === a.canvas && s.group_id === group && s.part === part - 1 && s.author_id === me && !s.deleted)) {
+    if (part > 0 && !this.strokes.some((s) => s.canvas_id === a.canvas && s.group_id === group && s.part === part - 1 && s.author_id === me && (!s.deleted || s.clear_revision !== null))) {
       return fail(400, 'bad_stroke');
     }
     if (canvas.stroke_count >= this.maxStrokes) return fail(403, 'drawing_full');
@@ -910,17 +940,45 @@ export class FakeSupabase {
     if (this.strokes.filter((s) => s.author_id === me && Date.parse(s.created_at) > minuteAgo).length >= this.perMinute) return fail(429, 'too_fast');
     if (this.full) return fail(403, 'storage_full');
     const row = this.insertStroke(a.canvas, me, { id: stroke, group_id: group, part, kind: a.kind, colour: a.colour, width: a.width, points: a.points });
-    return { status: 200, body: [{ saved_position: row.position, saved_revision: row.revision }] };
+    return { status: 200, body: [{ saved_position: row.position, saved_revision: row.revision, saved_deleted: false }] };
   }
 
   private undoLine(a: any, me: string): Reply {
     if (!this.member(a.canvas, me)) return fail(404, 'not_found');
     const canvas = this.canvases.get(a.canvas)!;
-    const hit = this.strokes.filter((s) => s.canvas_id === a.canvas && s.group_id === a.stroke_group && s.author_id === me && !s.deleted);
+    // A cleared line still has its points, and is taken back too, so that a restore leaves it away.
+    const hit = this.strokes.filter((s) => s.canvas_id === a.canvas && s.group_id === a.stroke_group && s.author_id === me && s.points.length > 0);
     if (!hit.length) return { status: 200, body: canvas.revision };
     this.bump(canvas);
     canvas.stroke_count -= hit.length;
-    for (const s of hit) Object.assign(s, { deleted: true, points: [], revision: canvas.revision });
+    for (const s of hit) Object.assign(s, { deleted: true, points: [], clear_revision: null, removed_at: Date.now(), revision: canvas.revision });
+    return { status: 200, body: canvas.revision };
+  }
+
+  private clear(a: any, me: string): Reply {
+    if (!this.member(a.canvas, me)) return fail(404, 'not_found');
+    if (a.seen === null || a.seen === undefined) return fail(400, 'bad_request');
+    const canvas = this.canvases.get(a.canvas)!;
+    const answer = (): Reply => ({ status: 200, body: canvas.revision });
+    if (canvas.clear_revision !== null && canvas.clear_revision > a.seen) return answer();
+    const hit = this.strokes.filter((s) => s.canvas_id === a.canvas && !s.deleted);
+    // An empty drawing is not cleared again.
+    if (!hit.length) return answer();
+    const now = Date.now();
+    this.bump(canvas);
+    for (const s of hit) Object.assign(s, { deleted: true, clear_revision: canvas.revision, removed_at: now, revision: canvas.revision });
+    Object.assign(canvas, { clear_revision: canvas.revision, cleared_at: new Date(now).toISOString() });
+    return answer();
+  }
+
+  private restoreClear(a: any, me: string): Reply {
+    if (!this.member(a.canvas, me)) return fail(404, 'not_found');
+    const canvas = this.canvases.get(a.canvas)!;
+    if (canvas.clear_revision === null || Date.parse(canvas.cleared_at!) <= Date.now() - 24 * 3600000) return fail(403, 'cannot_restore');
+    const hit = this.strokes.filter((s) => s.canvas_id === a.canvas && s.clear_revision === canvas.clear_revision && s.points.length > 0);
+    this.bump(canvas);
+    for (const s of hit) Object.assign(s, { deleted: false, clear_revision: null, removed_at: null, revision: canvas.revision });
+    Object.assign(canvas, { clear_revision: null, cleared_at: null });
     return { status: 200, body: canvas.revision };
   }
 }

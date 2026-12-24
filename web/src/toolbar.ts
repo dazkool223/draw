@@ -52,6 +52,8 @@ export interface Toolbar {
   setUndoEnabled(enabled: boolean): void;
   /** The replay button reads "Replay", or "Skip" while a replay is playing. */
   setReplay(playing: boolean, enabled: boolean): void;
+  /** Adds the Clear button, which only a drawing on the server has. */
+  addClear(open: (button: HTMLElement) => void): void;
 }
 
 export function buildToolbar(host: HTMLElement, tool: ToolState, onUndo: () => void, onReplay: () => void): Toolbar {
@@ -132,6 +134,14 @@ export function buildToolbar(host: HTMLElement, tool: ToolState, onUndo: () => v
   host.append(row, colours);
   return {
     setUndoEnabled: (on) => (undo.disabled = !on),
+    addClear: (open) => {
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'action clear';
+      clear.setAttribute('aria-label', 'Clear');
+      clear.addEventListener('click', () => open(clear));
+      actions.append(clear);
+    },
     setReplay: (playing, enabled) => {
       replay.setAttribute('aria-label', playing ? 'Skip' : 'Replay');
       replay.classList.toggle('skip', playing);

@@ -27,6 +27,11 @@ export interface Store {
 const WAIT_MS = 2000;
 const ITEMS = 'items';
 
+/**
+ * A copy without a place in the order, which only the database gives. Made at once, because Safari
+ * reads what it stores a moment later, and the line on the canvas may have its place by then.
+ */
+const unplaced = (e: Entry): Entry => (e.kind === 'save' ? { kind: 'save', stroke: { ...e.stroke, position: undefined } } : e);
 const refOf = (e: Entry) => (e.kind === 'save' ? e.stroke.id : e.group);
 const keyOf = (user: string, canvas: string, e: Entry) => [user, canvas, e.kind, refOf(e)];
 
@@ -62,7 +67,7 @@ export class Outbox {
     // [user] sorts before every key of that person, and [user, []] after all of them.
     const read = this.run('readonly', (s) => s.getAll(IDBKeyRange.bound([user], [user, []])));
     const reply = await inTime(read);
-    const items = ((reply?.value ?? []) as Stored[]).sort((a, b) => a.seq - b.seq);
+    const items = ((reply?.value ?? []) as Stored[]).sort((a, b) => a.seq - b.seq).map((i) => ({ ...i, ...unplaced(i) }) as Stored);
     // New entries must sort after the restored ones, whatever the phone's clock does.
     for (const i of items) this.lastSeq = Math.max(this.lastSeq, i.seq);
     return items;
@@ -73,7 +78,7 @@ export class Outbox {
     return {
       put: (entry, name) => {
         this.lastSeq = Math.max(this.lastSeq + 1, Date.now());
-        const record = { ...entry, user, canvas, ref: refOf(entry), name, seq: this.lastSeq };
+        const record = { ...unplaced(entry), user, canvas, ref: refOf(entry), name, seq: this.lastSeq };
         const key = keyOf(user, canvas, entry).join();
         this.write(
           (s) => s.put(record),
