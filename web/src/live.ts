@@ -13,6 +13,8 @@ export interface LiveEvents {
   present(keys: string[]): void;
   /** The server is closing the channel because this phone sent too many messages. */
   cut(): void;
+  /** A join failed, or the channel was closed or its socket dropped. */
+  lost(): void;
 }
 
 /**
@@ -126,12 +128,15 @@ export class Live {
       // Joining again is a new presence for the server, so it is told again.
       void ch.track({ here: true }).catch(() => {});
       this.events.joined(again);
-    } else if (status === 'CLOSED' || ++this.failures >= FAILURES) {
-      this.release();
-      this.events.present([]);
-      this.later();
+    } else {
+      this.events.lost();
+      // Otherwise the library joins again by itself.
+      if (status === 'CLOSED' || ++this.failures >= FAILURES) {
+        this.release();
+        this.events.present([]);
+        this.later();
+      }
     }
-    // Any other failure: the library joins again by itself.
   }
 
   private later(): void {

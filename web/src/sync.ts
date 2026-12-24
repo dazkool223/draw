@@ -1,4 +1,5 @@
 import type { Stroke } from './document';
+import type { Entry, Store } from './outbox';
 import { UNDO_LIMIT } from './undo';
 import { ServerError, db, refreshSession, rpc, unwrap } from './server';
 import { settings } from './settings';
@@ -92,7 +93,9 @@ export async function loadDrawing(canvas: string, me: string, signal: AbortSigna
   }
 }
 
-type Item = { kind: 'save'; stroke: Stroke; sent: boolean; tries: number; held: boolean } | { kind: 'undo'; group: string };
+/** `restored` marks an item an earlier visit left on the phone. */
+type Item = Entry & { restored?: boolean } & ({ kind: 'save'; sent: boolean; tries: number; held: boolean } | { kind: 'undo' });
+const entryOf = (i: Item): Entry => (i.kind === 'save' ? { kind: 'save', stroke: i.stroke } : { kind: 'undo', group: i.group });
 const groupOf = (i: Item) => (i.kind === 'save' ? i.stroke.group : i.group);
 
 export type Problem = 'unreachable' | 'rate' | 'signed-out';
@@ -116,7 +119,8 @@ export interface SyncEvents {
  * Saves one drawing's lines in order, one request at a time. An item leaves the queue only when
  * the server confirms it, and every request can safely be sent again, so a lost reply costs
  * nothing. Undo is queued behind the saves it must follow, so it never races them. The queue
- * lives here and not in the strokes, and goes on while another screen is open.
+ * lives here and not in the strokes, goes on while another screen is open, and is copied to the
+ * phone's storage, so that a later visit can finish it.
  */
 export class Sync {
   private queue: Item[] = [];
@@ -131,7 +135,23 @@ export class Sync {
   private refreshed = false;
   problem: Problem | null = null;
 
-  constructor(readonly canvas: string, readonly name: string, private events: SyncEvents) {}
+  constructor(readonly canvas: string, public name: string, private store: Store, private events: SyncEvents) {}
+
+  /** Takes up what an earlier visit left unsent, in the order given, and starts sending it. */
+  restore(entries: Entry[]): void {
+    for (const e of entries) {
+      if (e.kind === 'undo') {
+        this.gone.add(e.group);
+        this.queue.push({ kind: 'undo', group: e.group, restored: true });
+      } else {
+        // The earlier visit may have sent it, so undo and refuse have to tell the server too.
+        this.confirmed.add(e.stroke.group);
+        this.queue.push({ kind: 'save', stroke: e.stroke, sent: false, tries: 1, held: false, restored: true });
+      }
+    }
+    this.changed();
+    void this.pump();
+  }
 
   get unsaved(): boolean {
     return this.queue.length > 0;
@@ -153,7 +173,7 @@ export class Sync {
 
   /** With `held`, the line waits in the queue, and nothing after it goes, until release or refuseHeld. */
   save(stroke: Stroke, held = false): void {
-    this.queue.push({ kind: 'save', stroke, sent: false, tries: 0, held });
+    this.add({ kind: 'save', stroke, sent: false, tries: 0, held });
     this.changed();
     void this.pump();
   }
@@ -170,7 +190,7 @@ export class Sync {
     const groups = [...new Set(this.queue.filter(held).map(groupOf))];
     if (!groups.length) return groups;
     for (const g of groups) this.gone.add(g);
-    this.queue = this.queue.filter((i) => !held(i));
+    this.remove(held);
     this.changed();
     void this.pump();
     return groups;
@@ -181,9 +201,9 @@ export class Sync {
     this.gone.add(group);
     const had = this.queue.some((i) => groupOf(i) === group);
     const maySaved = this.confirmed.has(group) || this.queue.some((i) => i.kind === 'save' && i.sent && i.stroke.group === group);
-    this.queue = this.queue.filter((i) => !(i.kind === 'save' && !i.sent && i.stroke.group === group));
+    this.remove((i) => i.kind === 'save' && !i.sent && i.stroke.group === group);
     // A line found in neither the queue nor the confirmed set was loaded from the server.
-    if (maySaved || !had) this.queue.push({ kind: 'undo', group });
+    if (maySaved || !had) this.add({ kind: 'undo', group });
     this.changed();
     void this.pump();
   }
@@ -192,6 +212,17 @@ export class Sync {
   retryNow(): void {
     this.wake?.();
     void this.pump();
+  }
+
+  private add(item: Item): void {
+    this.queue.push(item);
+    this.store.put(entryOf(item), this.name);
+  }
+
+  /** Every item that leaves the queue leaves the phone's storage too. */
+  private remove(which: (i: Item) => boolean): void {
+    for (const i of this.queue) if (which(i)) this.store.delete(entryOf(i));
+    this.queue = this.queue.filter((i) => !which(i));
   }
 
   private changed(): void {
@@ -217,6 +248,17 @@ export class Sync {
       while (this.queue.length && this.problem !== 'signed-out') {
         const item = this.queue[0];
         if (item.kind === 'save' && item.held) break;
+        if (item.restored) {
+          // Another tab restored it too, and may have dealt with it since. No answer: send it.
+          const kept = await this.store.has(entryOf(item));
+          // Undone while we were asking.
+          if (this.queue[0] !== item) continue;
+          if (kept === false) {
+            this.queue.shift();
+            this.changed();
+            continue;
+          }
+        }
         let reply: unknown;
         let first = false;
         const sentAt = performance.now();
@@ -239,7 +281,7 @@ export class Sync {
         }
         this.inFlight = null;
         if (item.kind === 'save') this.confirmed.add(item.stroke.group);
-        this.queue.shift();
+        this.remove((i) => i === item);
         this.failures = 0;
         this.refreshed = false;
         this.problem = null;
@@ -314,14 +356,14 @@ export class Sync {
   private refuse(item: Item, code: string): void {
     if (item.kind === 'undo') {
       // Nothing to take back that this person still has.
-      this.queue.shift();
+      this.remove((i) => i === item);
       this.changed();
       return;
     }
     const group = item.stroke.group;
     this.gone.add(group);
-    this.queue = this.queue.filter((i) => groupOf(i) !== group);
-    if (this.confirmed.has(group)) this.queue.push({ kind: 'undo', group });
+    this.remove((i) => groupOf(i) === group);
+    if (this.confirmed.has(group)) this.add({ kind: 'undo', group });
     this.events.onRefused(group, code);
     this.changed();
   }

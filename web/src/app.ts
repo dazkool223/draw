@@ -6,18 +6,23 @@ import { newId } from './ids';
 import { readLine } from './line-message';
 import { LineSender } from './line-sender';
 import { Live } from './live';
+import { offline, onOffline } from './net';
+import { Outbox, type Stored } from './outbox';
 import { Pace } from './pace';
 import { Place, type Answer } from './place';
 import { Here, hereText } from './presence';
 import { authed, db, isNetworkProblem, rpc, say, ServerError, unwrap } from './server';
 import { applyCachedSettings, applyServerSettings, settings } from './settings';
-import { listScreen, loadingScreen, messageScreen, nicknameScreen, type DrawingRow } from './screens';
+import { h, listScreen, loadingScreen, messageScreen, nicknameScreen, type DrawingRow } from './screens';
 import { approvalProblem, CODE_RULE, codeInHash, inviteProblem, readCode } from './invite';
 import { closePeople, openPeople } from './people';
 import { loadDrawing, rowStroke, Sync, type Loaded, type Problem, type Row } from './sync';
 
 const DRAWING_HASH = /^#\/d\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const NOTE_MS = 10000;
+/** Who last used this browser, to know whose lines are kept when the server cannot be asked. */
+const USER_KEY = 'draw.user';
+const KEPT_OFFLINE = 'You are offline. Your lines are kept on this phone and sent when you are back.';
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -57,11 +62,17 @@ class App {
   private noticeText = byId('notice-text');
   private retry = byId<HTMLButtonElement>('notice-retry');
   private close = byId<HTMLButtonElement>('notice-close');
+  private offlineLabel = byId('offline');
 
   private me = '';
   private nickname = '';
   /** The save queue of every drawing touched this visit, kept while another screen is open. */
   private syncs = new Map<string, Sync>();
+  /** The unsent lines on the phone, and the reading of them at the start of the visit. */
+  private outbox = new Outbox(() => this.saving());
+  private restoring: Promise<void> | null = null;
+  /** Opens again what failed for want of an answer, once the phone says it is online. */
+  private again: (() => void) | null = null;
   /** The drawing on the canvas, once it has loaded. */
   private shown: Sync | null = null;
   /** What keeps the open drawing up to date and shows who else is in it. All stop when the drawing is left. */
@@ -105,9 +116,16 @@ class App {
     addEventListener('online', () => {
       this.syncs.forEach((s) => s.retryNow());
       if (this.shown) void this.readSettings();
+      const again = this.again;
+      this.again = null;
+      again?.();
     });
+    addEventListener('offline', () => this.saving());
+    onOffline(() => this.showOffline());
+    this.showOffline();
     addEventListener('beforeunload', (e) => {
-      if ([...this.syncs.values()].some((s) => s.unsaved)) {
+      // Lines that are on the phone are sent by a later visit, so closing loses nothing.
+      if (!this.outbox.safe && [...this.syncs.values()].some((s) => s.unsaved)) {
         e.preventDefault();
         e.returnValue = '';
       }
@@ -145,11 +163,31 @@ class App {
     try {
       const profile = await this.findProfile();
       if (!profile) return this.askNickname();
-      this.me = profile.id;
       this.nickname = profile.nickname;
+      // Before `me` is set, so no drawing is opened without the lines waiting for it.
+      await this.restore(profile.id);
+      this.me = profile.id;
       await this.route();
     } catch (e) {
       this.fail(e, () => void this.enter());
+    }
+  }
+
+  /** Takes up every drawing's unsent lines of this person and sends them, whichever screen is open. */
+  private restore(user: string): Promise<void> {
+    this.remember(user);
+    return (this.restoring ??= this.outbox.load(user).then((items) => {
+      const drawings = new Map<string, Stored[]>();
+      for (const i of items) drawings.set(i.canvas, [...(drawings.get(i.canvas) ?? []), i]);
+      for (const [canvas, kept] of drawings) this.syncFor(canvas, kept[0].name, user).restore(kept);
+    }));
+  }
+
+  private remember(user: string): void {
+    try {
+      localStorage.setItem(USER_KEY, user);
+    } catch {
+      // Then an unreachable server's screen cannot mention the kept lines.
     }
   }
 
@@ -167,9 +205,13 @@ class App {
               const { data, error } = await db().auth.signInAnonymously();
               if (error) throw authFailure(error);
               session = data.session;
+            } else {
+              // A sign-in from before may have left lines; a new one cannot have.
+              await this.restore(session.user.id);
             }
             await authed(() => rpc('draw_set_nickname', { nickname: name }));
             this.me = session!.user.id;
+            this.remember(this.me);
             this.nickname = name;
             void this.route();
             return null;
@@ -185,6 +227,7 @@ class App {
 
   private async route(): Promise<void> {
     const visit = ++this.visit;
+    this.again = null;
     this.opening?.abort();
     const m = DRAWING_HASH.exec(location.hash);
     if (m) return this.openDrawing(m[1].toLowerCase(), visit);
@@ -304,10 +347,12 @@ class App {
 
   // ---------------------------------------------------------------- the drawing
 
-  private syncFor(id: string, name: string): Sync {
+  private syncFor(id: string, name: string, user = this.me): Sync {
     let sync = this.syncs.get(id);
-    if (!sync) {
-      sync = new Sync(id, name, {
+    // A restored queue knows the name from the last visit.
+    if (sync) sync.name = name;
+    else {
+      sync = new Sync(id, name, this.outbox.for(user, id), {
         onChange: () => this.saving(),
         onRefused: (group, code) => this.refused(sync!, group, code),
         onSaved: (stroke, position, revision, first, sentAt) => {
@@ -414,6 +459,9 @@ class App {
       joined: (again) => {
         // Whatever was missed before the channel was joined, or while it was lost, shows up now.
         follower.check();
+        // The connection is back, so queues waiting out a failure go now. An answer alone does not
+        // show that: a single lost reply would then cancel the wait after it.
+        this.syncs.forEach((s) => s.retryNow());
         if (again) {
           void this.readSettings();
           here.refresh();
@@ -421,6 +469,8 @@ class App {
       },
       present: (keys) => here.setKeys(keys),
       cut: () => this.pace.cut(),
+      // Probes the server, so a quiet phone learns whether it is still connected.
+      lost: () => follower.check(),
     });
     this.follower = follower;
     this.here = here;
@@ -534,6 +584,7 @@ class App {
   // ---------------------------------------------------------------- what the person sees
 
   private show(content: HTMLElement): void {
+    this.again = null;
     this.shell.hidden = true;
     this.top.hidden = true;
     this.screen.hidden = false;
@@ -548,7 +599,27 @@ class App {
     if (!(e instanceof ServerError) || e.kind === 'unreachable' || e.kind === 'rate') actions.push(['Try again', again]);
     if (this.me) actions.push(['My drawings', () => this.home()]);
     const title = e instanceof ServerError && e.code === 'not_found' ? 'Drawing not found' : "That did not work";
-    this.show(messageScreen(title, say(e), actions));
+    const screen = messageScreen(title, say(e), actions);
+    this.show(screen);
+    if (e instanceof ServerError && e.kind === 'unreachable') {
+      this.again = again;
+      void this.sayKept(screen);
+    }
+  }
+
+  private async sayKept(screen: HTMLElement): Promise<void> {
+    let user = this.me;
+    try {
+      user ||= localStorage.getItem(USER_KEY) ?? '';
+    } catch {
+      // Storage is blocked, so nothing is kept either.
+    }
+    if (user && (await this.outbox.load(user)).length) screen.querySelector('p')?.after(h('p', null, 'Your unsent lines are kept on this phone.'));
+  }
+
+  private showOffline(): void {
+    this.offlineLabel.textContent = offline() ? 'Offline' : '';
+    this.saving();
   }
 
   /** A short message that stays for a few seconds. */
@@ -574,8 +645,10 @@ class App {
       }, settings.statusDelayMs);
     }
     const stuck = this.waited ? all.find((s) => s.unsaved && s.problem)?.problem : null;
-    const text = this.note || (stuck ? say(PROBLEMS[stuck]) : this.waited ? 'Saving…' : '');
-    this.noticeText.textContent = text;
+    const kept = stuck === 'unreachable' && navigator.onLine === false && this.outbox.safe;
+    const text = this.note || (kept ? KEPT_OFFLINE : stuck ? say(PROBLEMS[stuck]) : this.waited ? 'Saving…' : '');
+    // Only a change is written, so the same words are not read out again.
+    if (this.noticeText.textContent !== text) this.noticeText.textContent = text;
     this.notice.dataset.empty = String(!text);
     this.retry.hidden = this.note !== '' || stuck !== 'unreachable';
     this.close.hidden = this.note === '';

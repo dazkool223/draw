@@ -499,7 +499,7 @@ test.describe('saving', () => {
     expect(fake.calls.filter((c) => c.path === 'auth/token').length).toBeGreaterThanOrEqual(1);
   });
 
-  test('"Saving…" shows only when saving takes a while, and the page warns before it is closed', async ({ page }) => {
+  test('"Saving…" shows only when saving takes a while, and a line kept on the phone can be closed on', async ({ page }) => {
     const id = await start(page);
     await drag(page, [0.2, 0.3], [0.8, 0.3]);
     await saved(id).toBe(1);
@@ -507,12 +507,14 @@ test.describe('saving', () => {
     fake.inject(fake.rpc('draw_save_stroke'), { kind: 'delay', ms: 1200 }, 1);
     await drag(page, [0.2, 0.6], [0.8, 0.6]);
     await expect(status(page)).toHaveText('Saving…');
-    const warned = await page.evaluate(() => {
-      const e = new Event('beforeunload', { cancelable: true });
-      window.dispatchEvent(e);
-      return e.defaultPrevented;
-    });
-    expect(warned).toBe(true);
+    // Unsent, but stored: a later visit would send it, so there is nothing to warn about.
+    expect(
+      await page.evaluate(() => {
+        const e = new Event('beforeunload', { cancelable: true });
+        window.dispatchEvent(e);
+        return e.defaultPrevented;
+      }),
+    ).toBe(false);
     await saved(id).toBe(2);
     await expect(status(page)).toHaveText('');
     expect(

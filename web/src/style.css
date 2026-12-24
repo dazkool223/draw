@@ -105,6 +105,9 @@ button.action:disabled { opacity: 0.35; cursor: default; }
   margin: 0; height: 16px; font-size: 13px; line-height: 16px; opacity: 0.75;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+/* Empty while connected, and then takes no room. Beside the title, so the paper never moves. */
+#offline { flex: none; margin: 0; font-size: 13px; font-weight: 600; line-height: 16px; }
+#offline:not(:empty) { padding: 2px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
 button.text, .page button {
   min-height: 44px; min-width: 44px; padding: 0 16px; margin: 0; border: 1px solid var(--line); border-radius: 22px;
   background: transparent; color: var(--fg); font: inherit; cursor: pointer; touch-action: manipulation;

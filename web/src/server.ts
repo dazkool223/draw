@@ -1,5 +1,6 @@
 import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 import { SUPABASE_KEY, SUPABASE_URL } from './config';
+import { answered, noAnswer } from './net';
 import { settings } from './settings';
 
 /**
@@ -27,14 +28,20 @@ async function timedFetch(input: RequestInfo | URL, init?: RequestInit): Promise
   if (caller?.aborted) stop();
   caller?.addEventListener('abort', stop);
   const timer = setTimeout(stop, settings.requestTimeoutMs);
+  const sentAt = performance.now();
   try {
     const res = await fetch(input, { ...init, signal: ctl.signal });
-    if (res.status >= 500) return unreachable();
+    if (res.status >= 500) {
+      answered();
+      return unreachable();
+    }
     // Read in full here, so the time limit also covers a reply that stops half-way.
     const body = await res.arrayBuffer();
+    answered();
     return new Response(body.byteLength ? body : null, { status: res.status, statusText: res.statusText, headers: res.headers });
   } catch (e) {
     if (caller?.aborted) throw e;
+    noAnswer(sentAt);
     return unreachable();
   } finally {
     clearTimeout(timer);
