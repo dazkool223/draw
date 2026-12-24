@@ -1,5 +1,7 @@
+import { icon } from './icons';
 import { h } from './screens';
 import { authed, db, rpc, say, ServerError, unwrap } from './server';
+import { openSheet } from './sheet';
 
 interface Opts {
   canvas: string;
@@ -37,7 +39,7 @@ export function openClear(o: Opts): void {
   keep.addEventListener('click', () => dlg.close());
   const heading = h('h2', { id: 'clear-title', tabindex: '-1' }, 'Clear and restore');
   dlg.setAttribute('aria-labelledby', 'clear-title');
-  dlg.replaceChildren(heading, body, h('div', { class: 'actions' }, keep));
+  dlg.replaceChildren(h('div', { class: 'head' }, heading), body, h('div', { class: 'actions' }, keep));
   const closed = new AbortController();
   // The dialog element is used again, so each opening has its own idea of being closed.
   dlg.addEventListener(
@@ -48,7 +50,7 @@ export function openClear(o: Opts): void {
     },
     { once: true },
   );
-  dlg.showModal();
+  openSheet(dlg);
   heading.focus();
   void load();
 
@@ -103,6 +105,7 @@ export function openClear(o: Opts): void {
           for (const x of buttons) x.disabled = false;
         }
       });
+      if (className === 'danger') b.prepend(icon('clear'));
       buttons.push(b);
       return b;
     };

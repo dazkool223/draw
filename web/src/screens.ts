@@ -1,5 +1,8 @@
 /** The screens around the canvas. Plain DOM; names from people only ever go in through textContent. */
 
+import { doodle, icon } from './icons';
+import { move, stagger } from './motion';
+
 type Kid = Node | string;
 
 export function h<K extends keyof HTMLElementTagNameMap>(
@@ -34,12 +37,27 @@ function field(label: string, id: string, hint: string, value = ''): { box: HTML
   return { box: h('div', { class: 'field' }, h('label', { for: id }, label), input, h('p', { id: `${id}-hint`, class: 'hint' }, hint)), input };
 }
 
-/** A one-field form: validates the name, disables itself while the request runs and shows what went wrong. */
-function nameForm(label: string, id: string, hint: string, button: string, submit: Submit, value = ''): HTMLFormElement {
+/**
+ * A one-field form: validates the name, disables itself while the request runs and shows what went
+ * wrong. With `plus` the button is a + beside the field, named by `button`.
+ */
+function nameForm(label: string, id: string, hint: string, button: string, submit: Submit, value = '', plus = false): HTMLFormElement {
   const { box, input } = field(label, id, hint, value);
   const error = h('p', { class: 'error', role: 'alert' });
-  const go = h('button', { type: 'submit', class: 'primary' }, button);
-  const form = h('form', { novalidate: true }, box, error, go);
+  const go = plus ? h('button', { type: 'submit', class: 'primary ib', 'aria-label': button }, icon('plus')) : h('button', { type: 'submit', class: 'primary' }, button);
+  const form = h('form', { novalidate: true }, box, error);
+  if (plus) {
+    const entry = h('div', { class: 'entry' });
+    input.before(entry);
+    entry.append(input, go);
+    // The + turns when there is something to make, and back when there is not.
+    let full = false;
+    input.addEventListener('input', () => {
+      const now = input.value.trim() !== '';
+      if (now !== full) move(go.firstElementChild, now ? [{ rotate: '-90deg' }, { rotate: '12deg' }, {}] : [{ rotate: '60deg' }, {}], 260);
+      full = now;
+    });
+  } else form.append(go);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const name = cleanName(input.value);
@@ -64,8 +82,9 @@ export function loadingScreen(text: string): HTMLElement {
   return page(h('h1', null, text));
 }
 
-export function messageScreen(title: string, text: string, actions: Array<[label: string, run: () => void]>): HTMLElement {
+export function messageScreen(title: string, text: string, actions: Array<[label: string, run: () => void]>, mood?: 'full' | 'offline'): HTMLElement {
   return page(
+    ...(mood ? [doodle(mood)] : []),
     h('h1', null, title),
     h('p', null, text),
     h('div', { class: 'actions' }, ...actions.map(([label, run], i) => {
@@ -79,7 +98,7 @@ export function messageScreen(title: string, text: string, actions: Array<[label
 export function nicknameScreen(opts: { current?: string; intro?: string; submit: Submit; cancel?: () => void }): HTMLElement {
   const first = opts.current === undefined;
   const form = nameForm('Nickname', 'nickname', 'Your friends will see this. It does not need to be your real name.', first ? 'Continue' : 'Save', opts.submit, opts.current ?? '');
-  const kids: Kid[] = [h('h1', null, first ? 'Choose a nickname' : 'Change nickname'), ...(opts.intro ? [h('p', null, opts.intro)] : []), form];
+  const kids: Kid[] = [...(first ? [doodle('welcome')] : []), h('h1', null, first ? 'Choose a nickname' : 'Change nickname'), ...(opts.intro ? [h('p', null, opts.intro)] : []), form];
   if (opts.cancel) {
     const cancel = h('button', { type: 'button' }, 'Cancel');
     cancel.addEventListener('click', opts.cancel);
@@ -111,11 +130,14 @@ export function listScreen(opts: {
   create: Submit;
   changeNickname: () => void;
 }): HTMLElement {
-  const change = h('button', { type: 'button' }, 'Change nickname');
+  const change = h('button', { type: 'button', class: 'ib', 'aria-label': 'Change nickname' }, icon('pen'));
   change.addEventListener('click', opts.changeNickname);
   const list = h('ul', { class: 'drawings', 'aria-label': 'Your drawings' });
   for (const d of opts.drawings) {
-    const b = h('button', { type: 'button' }, h('span', { class: 'name' }, d.name), h('span', { class: 'date' }, new Date(d.created_at).toLocaleDateString()));
+    const made = new Date(d.created_at);
+    const year = made.getFullYear() === new Date().getFullYear() ? undefined : 'numeric';
+    const date = made.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year });
+    const b = h('button', { type: 'button' }, h('span', { class: 'name hand' }, d.name), h('span', { class: 'date' }, date));
     b.addEventListener('click', () => opts.open(d.id));
     list.append(h('li', null, b));
   }
@@ -123,20 +145,30 @@ export function listScreen(opts: {
   // The count only matters near the limit, so it stays out of the way before that.
   const left = MAX_DRAWINGS - opts.made;
   const hint = left <= 5 ? `Up to 40 characters. You can make ${left} more.` : 'Up to 40 characters.';
-  return page(
+  const empty = h(
+    'div',
+    { class: 'empty' },
+    doodle('empty'),
+    h('h2', null, 'A fresh sketchbook'),
+    h('p', null, opts.approved ? 'Name your first drawing above to start it, then invite a friend.' : 'Join a friend\'s drawing with the code they send you.'),
+  );
+  // Somebody not approved has only the code to go by, so it comes first; for others it follows the drawings.
+  const content = page(
     h('h1', null, 'Your drawings'),
-    h('p', { class: 'who' }, 'You are ', h('strong', null, opts.nickname), '. ', change),
+    h('p', { class: 'who' }, 'You are ', h('strong', null, opts.nickname), ' ', change),
     ...(opts.confirmation ? [h('p', { class: 'confirmation' }, opts.confirmation)] : []),
     !opts.approved
       ? h('p', { class: 'limit' }, 'Drawings are made by people the owner has approved. You can join a friend\'s drawing with the code they send you.')
       : left > 0
-      ? nameForm('Name for a new drawing', 'new-drawing', hint, 'Create drawing', opts.create)
-      : h('p', { class: 'limit' }, `You have made ${MAX_DRAWINGS} drawings, which is the most for this test. You can still open and change them.`),
-    code,
-    opts.drawings.length
-      ? list
-      : h('p', { class: 'empty' }, opts.approved ? 'You have no drawings yet. Give your first one a name above to start.' : 'You have no drawings yet.'),
+      ? nameForm('Name for a new drawing', 'new-drawing', hint, 'Create drawing', opts.create, '', true)
+      : h('div', { class: 'limit' }, doodle('full'), h('p', null, `You have made ${MAX_DRAWINGS} drawings, which is the most for this test. You can still open and change them.`)),
+    ...(opts.approved ? [] : [code]),
+    opts.drawings.length ? list : empty,
+    ...(opts.approved ? [code] : []),
   );
+  // Once the list is on the page its sheets settle into place.
+  queueMicrotask(() => stagger(opts.drawings.length ? list.children : empty.children, 40, { opacity: 0, translate: '0 18px', rotate: '-1.5deg' }));
+  return content;
 }
 
 /**
@@ -171,6 +203,6 @@ function codeForm(submit: Submit, open: boolean): HTMLElement {
     if (!problem) input.value = '';
   });
   if (open) return h('section', { class: 'code', 'aria-label': 'Use a code' }, h('h2', null, 'Have a code?'), form);
-  const box = h('details', { class: 'code' }, h('summary', null, 'Have an invite or approval code?'), form);
+  const box = h('details', { class: 'code' }, h('summary', null, icon('ticket'), 'Use a code'), form);
   return box;
 }

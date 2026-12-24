@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { test, expect as baseExpect, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import { FakeSupabase } from './fake-supabase';
-import { at, drag, maxDiff, paperBox, pick, px, record, replayButton, shot } from './helpers';
+import { at, drag, maxDiff, paperBox, pick, px, pressReplay, record, replayButton, shot } from './helpers';
 
 const expect = baseExpect.configure({ timeout: 15000 });
 // Two or three browsers and many screenshots: a busy computer needs longer than usual.
@@ -400,10 +400,10 @@ test.describe('handing over to the saved line', () => {
     await expect(preview(bob)).toHaveCount(0);
     await same(ann, bob);
     const samples = await watch(bob, [0.7]);
-    await replayButton(bob).click();
+    await pressReplay(bob);
     await stroke(ann, [0.1, 0.7], [0.9, 0.7], 400);
     await expect.poll(() => fake.live(id).length).toBe(2);
-    await expect(replayButton(bob)).toHaveAccessibleName('Replay');
+    await expect(replayButton(bob)).toHaveAttribute('aria-label', 'Replay');
     await expect(preview(bob)).toHaveCount(0);
     const seen = await samples();
     const first = seen.findIndex((s) => s.right[0] > 0.88);

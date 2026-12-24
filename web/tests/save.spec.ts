@@ -1,6 +1,6 @@
 import { test, expect, type Browser, type Page, type TestInfo } from '@playwright/test';
 import { FakeSupabase } from './fake-supabase';
-import { at, drag, maxDiff, paperBox, pick, px, replayButton, shot } from './helpers';
+import { at, drag, maxDiff, openMore, paperBox, pick, pressReplay, px, replayButton, shot } from './helpers';
 
 // Short waits, so retries and status messages do not slow the tests. The page still follows the same rules.
 // Retries so far apart that only the Try again button can make one happen in time.
@@ -292,7 +292,7 @@ test.describe('a saved drawing', () => {
     await expect(other.getByRole('heading', { name: 'Drawing not found' })).toBeVisible();
     await other.getByRole('button', { name: 'My drawings' }).click();
     await listShown(other);
-    await expect(other.getByText('You have no drawings yet')).toBeVisible();
+    await expect(other.getByText('A fresh sketchbook')).toBeVisible();
     await expect(other.getByRole('button', { name: /Sky/ })).toHaveCount(0);
     await other.context().close();
   });
@@ -793,8 +793,9 @@ test.describe('the settings row', () => {
   const replayTime = async (page: Page) => {
     await drag(page, [0.2, 0.4], [0.8, 0.6], 16, 250);
     const t = Date.now();
-    await replayButton(page).click();
+    await pressReplay(page);
     await expect(page.getByRole('button', { name: 'Skip' })).toBeVisible();
+    await openMore(page);
     await expect(page.getByRole('button', { name: 'Replay' })).toBeVisible({ timeout: 20000 });
     return Date.now() - t;
   };

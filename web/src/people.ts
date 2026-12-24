@@ -1,7 +1,11 @@
+import { icon } from './icons';
+import { stagger } from './motion';
+import { looks, pal } from './pal';
 import { h } from './screens';
 import { inviteLink, rememberInvite, rememberedInvite, showCode, type MadeInvite } from './invite';
 import type { Here } from './presence';
 import { authed, db, rpc, say, unwrap } from './server';
+import { openSheet } from './sheet';
 
 interface Person {
   id: string;
@@ -37,21 +41,22 @@ export function closePeople(): void {
 export function openPeople(o: Opts): void {
   const dlg = dialog();
   const body = h('div', { class: 'people-body' });
-  const close = h('button', { type: 'button', class: 'primary' }, 'Close');
+  const close = h('button', { type: 'button', class: 'ib', 'aria-label': 'Close' }, icon('close'));
   close.addEventListener('click', () => dlg.close());
   const heading = h('h2', { id: 'people-title', tabindex: '-1' }, 'People');
   dlg.setAttribute('aria-labelledby', 'people-title');
-  dlg.replaceChildren(heading, body, h('div', { class: 'actions' }, close));
+  dlg.replaceChildren(h('div', { class: 'head' }, heading, close), body);
   const stop = o.here?.subscribe(() => markHere(body, o.here!));
   dlg.addEventListener(
     'close',
     () => {
       stop?.();
-      o.opener.focus();
+      // The friends on the ledge may all have gone meanwhile; the button in the bar is still there.
+      (o.opener.hidden ? document.getElementById('people-btn')! : o.opener).focus();
     },
     { once: true },
   );
-  dlg.showModal();
+  openSheet(dlg);
   heading.focus();
   void load(o, body, dlg);
 }
@@ -76,6 +81,7 @@ async function load(o: Opts, body: HTMLElement, dlg: HTMLDialogElement): Promise
     if (!dlg.open) return;
     body.replaceChildren(peopleList(people, o.me), ...(mayInvite ? [invitePart(o, body, dlg, invite)] : []));
     if (o.here) markHere(body, o.here);
+    stagger(body.querySelectorAll('.people li, .actions > *, .coded'), 28, { opacity: 0, translate: '0 14px' });
   } catch (e) {
     if (!dlg.open) return;
     const again = h('button', { type: 'button' }, 'Try again');
@@ -86,22 +92,40 @@ async function load(o: Opts, body: HTMLElement, dlg: HTMLDialogElement): Promise
 
 function peopleList(people: Person[], me: string): HTMLElement {
   const list = h('ul', { class: 'people', 'aria-label': 'People in this drawing' });
+  const look = looks(people.map((p) => p.id));
   for (const p of people) {
-    const li = h('li', { 'data-id': p.id }, h('span', { class: 'nick' }, p.nickname));
-    if (p.creator) li.append(h('span', { class: 'tag' }, 'creator'));
-    if (p.id === me) li.append(h('span', { class: 'tag' }, 'you'));
+    const face = pal(look.get(p.id)!);
+    const li = h('li', { 'data-id': p.id }, face, h('span', { class: 'nick hand' }, p.nickname));
+    // The crown and the dot are seen; the words behind them are read out.
+    if (p.creator) li.append(h('span', { class: 'sr' }, 'creator'));
+    if (p.id === me) {
+      li.append(h('span', { class: 'you' }, 'you'));
+      face.append(h('i', { class: 'dot', 'aria-hidden': 'true' }));
+    } else {
+      // Faded until seen to be here.
+      li.classList.add('off');
+    }
+    if (p.creator) li.append(icon('crown'));
     list.append(li);
   }
   return list;
 }
 
-/** Gives each person who is here now a tag, and takes it from those who left. */
+/** Brightens each person who is here now, with a green dot, and fades those who left. */
 function markHere(body: HTMLElement, here: Here): void {
   for (const li of body.querySelectorAll<HTMLElement>('.people li[data-id]')) {
-    const tag = li.querySelector('.here');
+    // This person's own row is always bright.
+    if (li.querySelector('.you')) continue;
+    const word = li.querySelector('.here');
     const now = here.has(li.dataset.id ?? '');
-    if (now && !tag) li.append(h('span', { class: 'tag here' }, 'here now'));
-    else if (!now) tag?.remove();
+    li.classList.toggle('off', !now);
+    if (now && !word) {
+      li.append(h('span', { class: 'sr here' }, 'here now'));
+      li.querySelector('.pal')!.append(h('i', { class: 'dot', 'aria-hidden': 'true' }));
+    } else if (!now) {
+      word?.remove();
+      li.querySelector('.dot')?.remove();
+    }
   }
 }
 
@@ -140,28 +164,38 @@ function invitePart(o: Opts, body: HTMLElement, dlg: HTMLDialogElement, row: Row
   const live = row && Date.parse(row.expires_at) > Date.now();
   if (row && live && mine && same(mine.created_at, row.created_at)) {
     const link = inviteLink(mine.code);
+    const copyCode = h('button', { type: 'button', class: 'ib copy', 'aria-label': 'Copy code' }, icon('copy'));
     part.append(
       h('p', null, 'Give your friend this code or link. It runs out on ', h('strong', null, when(row.expires_at)), '.'),
-      h('p', { class: 'invite-code', 'aria-label': 'Invite code' }, showCode(mine.code)),
+      h('div', { class: 'coded' }, h('p', { class: 'invite-code', 'aria-label': 'Invite code' }, showCode(mine.code)), copyCode),
       h('p', { class: 'link', 'aria-label': 'Invite link' }, link),
     );
     const actions = h('div', { class: 'actions' });
-    const copy = async (text: string, what: string) => {
+    let ticked = 0;
+    const copy = async (text: string, what: string, from: HTMLElement) => {
       try {
         if (!navigator.clipboard || !isSecureContext) throw new Error('no clipboard');
         await navigator.clipboard.writeText(text);
         note.textContent = `The ${what} was copied.`;
+        // The icon on the button that was tapped is a tick for a moment.
+        actions.parentElement?.querySelectorAll('.copy').forEach((b) => b.classList.toggle('done', b === from));
+        clearTimeout(ticked);
+        ticked = window.setTimeout(() => from.classList.remove('done'), 1800);
       } catch {
         note.textContent = `This page cannot copy here. Select the ${what} above and copy it by hand.`;
       }
     };
-    actions.append(makeButton('Copy link', () => void copy(link, 'link')), makeButton('Copy code', () => void copy(showCode(mine.code), 'code'), false));
+    const copyLink = makeButton('Copy link', () => void copy(link, 'link', copyLink));
+    copyLink.classList.add('copy');
+    copyLink.prepend(icon('copy'));
+    copyCode.addEventListener('click', () => void copy(showCode(mine.code), 'code', copyCode));
+    actions.append(copyLink);
     if (typeof navigator.share === 'function') {
-      actions.append(
-        makeButton('Share', () => {
-          navigator.share({ title: 'Join my drawing', text: `Join my drawing "${o.drawingName}"`, url: link }).catch(() => {});
-        }, false),
-      );
+      const share = h('button', { type: 'button', 'aria-label': 'Share' }, icon('share'));
+      share.addEventListener('click', () => {
+        navigator.share({ title: 'Join my drawing', text: `Join my drawing "${o.drawingName}"`, url: link }).catch(() => {});
+      });
+      actions.append(share);
     }
     part.append(actions, note);
   } else if (row && live) {

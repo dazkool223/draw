@@ -1,3 +1,4 @@
+import { looks, type Look } from './pal';
 import { authed, db, ServerError, unwrap } from './server';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -7,6 +8,7 @@ const READ_GAP_MS = 3000;
 export interface Person {
   id: string;
   nickname: string;
+  look: Look;
 }
 
 /** "Sam is here", "Sam and Kim are here", "Sam, Kim and 2 others are here"; empty for nobody. */
@@ -26,6 +28,7 @@ export function hereText(names: string[]): string {
 export class Here {
   /** Members in the order they joined, with their nicknames. */
   private members = new Map<string, string>();
+  private looks = new Map<string, Look>();
   private keys: string[] = [];
   private listeners = new Set<() => void>();
   private reading = false;
@@ -41,7 +44,7 @@ export class Here {
   /** The other members who are here now, in the order they joined. */
   get others(): Person[] {
     const here = new Set(this.keys);
-    return [...this.members].filter(([id]) => here.has(id)).map(([id, nickname]) => ({ id, nickname }));
+    return [...this.members].filter(([id]) => here.has(id)).map(([id, nickname]) => ({ id, nickname, look: this.looks.get(id)! }));
   }
 
   has(id: string): boolean {
@@ -107,6 +110,7 @@ export class Here {
       if (signal.aborted) return;
       const nick = new Map<string, string>(names.map((p: { id: string; nickname: string }) => [p.id, p.nickname]));
       this.members = new Map(ids.map((id) => [id, nick.get(id) ?? '?']));
+      this.looks = looks(ids);
       this.asked = unknown;
       this.failed = false;
       this.changed();

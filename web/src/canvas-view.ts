@@ -6,6 +6,7 @@ import type { LineMessage } from './line-message';
 import type { LineHooks } from './line-sender';
 import { LiveLines } from './live-lines';
 import { latest } from './missed';
+import { setInking } from './motion';
 import { Replayer, type ReplayItem } from './replay';
 import { settings } from './settings';
 import { Smoother, simplify, split } from './shape';
@@ -219,11 +220,12 @@ export class CanvasView {
     if (this.lines.dropFinished()) this.redrawAll();
   }
 
-  /** A piece of another person's line has arrived. */
-  playLine(m: LineMessage): void {
+  /** A piece of another person's line has arrived. Says whether it is a line being played. */
+  playLine(m: LineMessage): boolean {
     // Mine, or already on the drawing as a saved line: nothing to play.
-    if (this.mine.has(m.id) || (!this.lines.has(m.id) && this.doc.strokes.some((s) => s.group === m.id))) return;
+    if (this.mine.has(m.id) || (!this.lines.has(m.id) && this.doc.strokes.some((s) => s.group === m.id))) return false;
     this.lines.receive(m);
+    return this.lines.has(m.id);
   }
 
   /** A line was taken back, whether or not any of it was saved. */
@@ -375,6 +377,8 @@ export class CanvasView {
     el.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       if (this.activePointer !== null || e.button > 0) return;
+      // Nothing is left moving when the finger's place on the paper is measured.
+      setInking(true);
       // Drawing ends a replay at once; the stroke itself is never lost.
       this.interrupt();
       this.activePointer = e.pointerId;

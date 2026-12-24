@@ -1,6 +1,6 @@
 import { test, expect as baseExpect, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import { FakeSupabase } from './fake-supabase';
-import { at, drag, maxDiff, paperBox, pick, px, shot } from './helpers';
+import { at, drag, maxDiff, moreButton, openMore, paperBox, pick, pressReplay, px, shot } from './helpers';
 
 // Several browsers and many screenshots: a busy computer needs longer. A failing test still fails, only later.
 const expect = baseExpect.configure({ timeout: 15000 });
@@ -92,6 +92,7 @@ const saved = (id: string, n: number) => expect.poll(() => fake.live(id).length)
 const comeOnline = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('online')));
 
 async function openDialog(page: Page) {
+  await openMore(page);
   await clearButton(page).click();
   await expect(dialog(page)).toBeVisible();
   await expect(dialog(page).getByText('Loading…')).toBeHidden();
@@ -122,7 +123,7 @@ test.describe('clearing', () => {
     await expect(restoreButton(bob)).toHaveCount(0);
     await dialog(bob).getByRole('button', { name: 'Keep the drawing' }).click();
     await expect(dialog(bob)).toBeHidden();
-    await expect(clearButton(bob)).toBeFocused();
+    await expect(moreButton(bob)).toBeFocused();
     await openDialog(bob);
     await bob.keyboard.press('Escape');
     await expect(dialog(bob)).toBeHidden();
@@ -248,7 +249,7 @@ test.describe('clearing', () => {
     await saved(id, 2);
     await expect.poll(() => strokeCount(bob)).toBe(2);
     await openDialog(bob);
-    await ann.getByRole('button', { name: 'Replay' }).click();
+    await pressReplay(ann);
     await expect(ann.getByRole('button', { name: 'Skip' })).toBeVisible();
     await confirmButton(bob).click();
     await expect(note(ann)).toHaveText(NOTICE);
@@ -324,6 +325,7 @@ test.describe('clearing', () => {
   test('the canvas on its own has no Clear button', async ({ page }) => {
     await page.goto('/?local');
     await expect(undo(page)).toBeVisible();
+    await openMore(page);
     await expect(clearButton(page)).toHaveCount(0);
   });
 
@@ -388,6 +390,7 @@ test.describe('restoring', () => {
     expect(px(picture, 0.7, 0.4)[0]).toBeLessThan(120);
     // A restore is not announced to anybody, and nothing is replayed.
     await expect(note(bob)).toHaveText('');
+    await openMore(ann);
     await expect(ann.getByRole('button', { name: 'Replay' })).toBeVisible();
     await ann.reload();
     await drawingShown(ann);

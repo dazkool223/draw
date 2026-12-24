@@ -10,19 +10,25 @@
 <main id="app" hidden>
   <div id="top" hidden>
     <header id="bar">
-      <button type="button" id="back" class="text">&larr; Back</button>
+      <button type="button" id="back" class="ib" aria-label="Back to your drawings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12.3C15 11.5 9 12 4.5 12M10.5 5.5C8.5 8 6.5 10 4 12c2.5 1.7 4.7 4 6.3 6.6"/></svg></button>
       <div id="heading">
         <h1 id="title"></h1>
-        <p id="here"></p>
+        <p id="here" class="sr" role="status"></p>
       </div>
       <p id="offline" aria-live="polite"></p>
-      <button type="button" id="people-btn" class="text">People</button>
+      <button type="button" id="people-btn" class="ib" aria-label="People"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11.5c2.3 0 3.6-1.7 3.6-3.8S11.2 4 9.1 4 5.5 5.6 5.5 7.7 6.8 11.5 9 11.5zM2.5 20c.2-3.7 2.6-5.7 6.5-5.7s6.4 2 6.6 5.7M16 4.6c1.8.2 3 1.5 3 3.3s-1 3-2.7 3.3M18 14.6c2.2.7 3.4 2.4 3.5 5"/></svg></button>
     </header>
   </div>
   <div id="stage">
-    <div id="paper"></div>
+    <div id="book">
+      <div id="wire"></div>
+      <div id="paper"></div>
+      <div id="leaf" aria-hidden="true"></div>
+    </div>
     <div id="loading" hidden>Opening drawing&hellip;</div>
   </div>
+  <!-- Friends who are here look over this ledge. It keeps its room, so the paper never changes size. -->
+  <div id="ledge"><button type="button" id="peek" hidden></button></div>
   <div id="toolbar" role="toolbar" aria-label="Pen settings"></div>
 </main>
 <div id="screen" hidden></div>

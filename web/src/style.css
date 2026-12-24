@@ -1,82 +1,255 @@
+/* ======================================================================================
+   HANDWRITING FONT. Titles and short labels ask for "Kalam" 700 and fall back to the phone's
+   own font. To add it: save the file as src/kalam-700.woff2 and take the comment marks off
+   the rule below; the build puts it inside the one HTML file. The range is Latin only, so that
+   names in other scripts, such as Hindi, use the phone's own font.
+
+@font-face {
+  font-family: Kalam; font-weight: 700; font-style: normal; font-display: swap;
+  src: url('./kalam-700.woff2') format('woff2');
+  unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122;
+}
+   ====================================================================================== */
+
+/* Warm paper tones by day, the same sketchbook on a desk at night. The paper itself stays white. */
 :root {
   color-scheme: light dark;
-  --bg: #f2f2f4;
-  --fg: #1c1c1e;
-  --ring: #1e63d6;
+  --desk: #e6d3ae; --sheet: #fcf6e8; --ink: #2f241a; --soft: #5f4d39; --line: #a88d66;
+  --pen: #2c4a98; --on-pen: #fffaf0; --tape: #f3cb5c; --on-tape: #2f241a; --danger: #a8261c; --on-danger: #fffaf0;
+  --here: #2f7d3b; --wire: #5d4d3c; --shade: rgb(80 52 20 / 0.28);
+  --hand: Kalam, system-ui, sans-serif;
+  --uneven: 18px 14px 20px 13px / 14px 19px 13px 18px;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1c1c1e; --fg: #f2f2f4; --ring: #6ea8ff; }
+  :root {
+    --desk: #17100b; --sheet: #281c14; --ink: #f7ebd3; --soft: #cdb898; --line: #7d6549;
+    --pen: #abc4fa; --on-pen: #1e1a26; --tape: #e3b94c; --on-tape: #2f241a; --danger: #ffb3a6; --on-danger: #38110b;
+    --here: #7fce87; --wire: #b9a283; --shade: rgb(0 0 0 / 0.5);
+  }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body {
   margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none;
-  background: var(--bg); color: var(--fg);
+  background: var(--desk); color: var(--ink);
   touch-action: none;
   -webkit-user-select: none; user-select: none;
   -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
-  font: 16px system-ui, sans-serif;
+  font: 16px/1.45 system-ui, sans-serif;
 }
 body { position: fixed; inset: 0; }
+h1, h2, h3, .hand { font-family: var(--hand); font-weight: 700; line-height: 1.2; }
+button, input { font: inherit; color: inherit; margin: 0; }
+button {
+  min-width: 44px; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer;
+  touch-action: manipulation; transition: transform .12s;
+}
+button:active:enabled { transform: scale(.92); }
+button:disabled { opacity: .4; cursor: default; }
+:focus-visible { outline: 3px solid var(--pen); outline-offset: 2px; }
+svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+svg .thick { stroke-width: 3; }
+svg .bold { stroke-width: 4.5; }
+.ib { width: 48px; height: 48px; display: grid; place-items: center; flex: none; }
+.ib svg { width: 26px; height: 26px; }
+/* Read out, and not seen. */
+.sr { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* ---------------------------------------------------------------- the canvas */
+
 #app {
-  height: 100%; display: flex; flex-direction: column;
+  height: 100%; width: 100%; max-width: 480px; margin: 0 auto; display: flex; flex-direction: column;
   padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
 }
-#stage { flex: 1; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 8px; }
-#paper { position: relative; background: #fff; box-shadow: 0 1px 6px rgb(0 0 0 / 0.25); }
+#top { flex: none; }
+#bar { display: flex; align-items: center; gap: 4px; padding: 6px 8px 0; min-height: 54px; }
+#heading { flex: 1; min-width: 0; }
+#bar h1 { margin: 0; font-size: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Empty while connected, and then takes no room. Beside the title, so the paper never moves. */
+#offline { flex: none; margin: 0; font-size: 13px; font-weight: 600; line-height: 16px; }
+#offline:not(:empty) { padding: 3px 9px; border: 2px solid var(--line); border-radius: var(--uneven); background: var(--sheet); }
+
+/* The top padding holds the wire binding. */
+#stage { position: relative; flex: 1; min-height: 0; min-width: 0; display: flex; align-items: center; justify-content: center; padding: 16px 8px 8px; }
+#book { position: relative; perspective: 1100px; }
+/* Above the paper and never over it: it must not hide any of the drawing. */
+#wire {
+  position: absolute; bottom: calc(100% + 1px); left: 3%; right: 3%; height: 13px; pointer-events: none;
+  background: radial-gradient(ellipse 4px 11px at 50% 80%, transparent 62%, var(--wire) 66% 96%, transparent 100%) 0 0 / calc(100% / 14) 100%;
+}
+#paper { position: relative; background: #fff; box-shadow: 0 2px 3px var(--shade), 4px 7px 0 -2px var(--sheet), 5px 9px 4px -2px var(--shade); }
 #paper canvas { display: block; touch-action: none; }
-#toolbar { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 8px; }
-.row { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 10px; }
-.group { display: flex; gap: 2px; }
-.group[hidden] { display: none; }
-.colours { display: flex; }
-button[role=radio], button.action {
-  width: 44px; height: 44px; border: 0; border-radius: 50%; padding: 0; margin: 0;
-  background: transparent; color: var(--fg); display: grid; place-items: center; cursor: pointer;
-  touch-action: manipulation;
-}
-button[role=radio]::before { content: ''; border-radius: 50%; }
-.swatch::before { width: 28px; height: 28px; background: var(--c); box-shadow: inset 0 0 0 1px rgb(128 128 128 / 0.5); }
-.size::before { width: var(--d); height: var(--d); background: var(--fg); }
-.tool, .action { position: relative; }
-.tool::before, .action::before { content: none !important; }
-.tool::after, .action::after { content: ''; width: 24px; height: 24px; background: currentColor; }
-.pen::after { -webkit-mask: var(--i-pen) center / contain no-repeat; mask: var(--i-pen) center / contain no-repeat; }
-.eraser::after { -webkit-mask: var(--i-eraser) center / contain no-repeat; mask: var(--i-eraser) center / contain no-repeat; }
-.replay::after { -webkit-mask: var(--i-replay) center / contain no-repeat; mask: var(--i-replay) center / contain no-repeat; }
-.replay.skip::after { -webkit-mask: var(--i-skip) center / contain no-repeat; mask: var(--i-skip) center / contain no-repeat; }
-.clear::after { -webkit-mask: var(--i-clear) center / contain no-repeat; mask: var(--i-clear) center / contain no-repeat; }
-.undo::after { -webkit-mask: var(--i-undo) center / contain no-repeat; mask: var(--i-undo) center / contain no-repeat; }
-:root {
-  --i-pen: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 17.25V21h3.75L17.8 9.94l-3.75-3.75L3 17.25zM20.7 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z'/%3E%3C/svg%3E");
-  --i-eraser: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16.24 3.56l4.95 4.94a1.5 1.5 0 0 1 0 2.12L12.1 19.7H19v2H8.5l-4.7-4.7a1.5 1.5 0 0 1 0-2.12l10.3-10.3a1.5 1.5 0 0 1 2.14-.02z'/%3E%3C/svg%3E");
-  --i-replay: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M8 5v14l11-7z'/%3E%3C/svg%3E");
-  --i-skip: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l8.5 6L6 18V6zm9 0h3v12h-3V6z'/%3E%3C/svg%3E");
-  --i-clear: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z'/%3E%3C/svg%3E");
-  --i-undo: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12.5 8c-2.65 0-5.05 1-6.9 2.6L2 7v9h9l-3.62-3.62A7.96 7.96 0 0 1 12.5 10c3.54 0 6.55 2.31 7.6 5.5l2.37-.78C21.08 10.75 17.19 8 12.5 8z'/%3E%3C/svg%3E");
-}
-button[role=radio][aria-checked=true] { box-shadow: 0 0 0 3px var(--ring) inset; }
-button:focus-visible { outline: 3px solid var(--ring); outline-offset: 1px; }
-button.action:disabled { opacity: 0.35; cursor: default; }
+#leaf { position: absolute; inset: 0; z-index: 3; background: #fbf3e0; transform-origin: top; pointer-events: none; visibility: hidden; backface-visibility: hidden; }
+#leaf canvas { display: block; width: 100%; height: 100%; }
+#loading { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; text-align: center; background: var(--desk); padding: 16px; font-family: var(--hand); font-weight: 700; font-size: 22px; }
+
 .eraser-ring {
   position: absolute; left: 0; top: 0; border-radius: 50%; pointer-events: none;
   border: 2px solid #222; box-shadow: 0 0 0 1px #fff; box-sizing: border-box;
 }
 .eraser-ring[hidden] { display: none; }
-@media (max-width: 400px) {
-  .colours { display: grid; grid-template-columns: repeat(4, 44px); }
-  /* Narrow gaps keep the tools, actions and sizes on one line at 390 px. */
-  .row { column-gap: 4px; }
+
+/* ---------------------------------------------------------------- the toolbar, its tray and "more" */
+
+#toolbar { position: relative; flex: none; padding: 4px 6px 10px; }
+.row { display: flex; justify-content: center; align-items: center; gap: 6px; }
+.row button { width: 48px; height: 48px; display: grid; place-items: center; flex: none; border-radius: 16px 13px 17px 12px / 13px 17px 12px 16px; }
+.row svg { width: 27px; height: 27px; }
+.row .squiggle { width: 38px; }
+.row [aria-expanded=true] { background: var(--sheet); box-shadow: inset 0 0 0 2px var(--line); }
+/* A piece of tape under the chosen tool, which slides to the other. */
+.tools { position: relative; display: flex; gap: 6px; }
+.tools::before {
+  content: ''; position: absolute; left: 0; top: 0; width: 48px; height: 48px; background: var(--tape);
+  border-radius: 16px 13px 17px 12px / 13px 17px 12px 16px; transition: translate .2s cubic-bezier(.3, 1.5, .5, 1);
 }
-@media (orientation: landscape) and (max-height: 600px) {
-  #app { flex-direction: row; }
-  #toolbar { justify-content: center; width: 150px; gap: 8px; }
-  .row { flex-direction: column; align-items: center; gap: 4px; }
-  .colours { display: grid; grid-template-columns: repeat(3, 44px); }
+.tools[data-on=eraser]::before { translate: calc(100% + 6px) 0; }
+.tools button { position: relative; }
+.tools [aria-checked=true] { color: var(--on-tape); }
+.more svg { transition: rotate .2s cubic-bezier(.3, 1.5, .5, 1); }
+.more[aria-expanded=true] svg { rotate: 90deg; }
+.dab {
+  display: block; width: 30px; height: 30px; background: var(--c); border: 2px solid color-mix(in srgb, var(--c), #fff 45%);
+  border-radius: 52% 48% 45% 55% / 47% 55% 45% 53%;
 }
+.fly { position: fixed; z-index: 20; pointer-events: none; }
+
+/* What floats above the row: Skip, and under it the tray, so neither hides the other. */
+#above { position: absolute; z-index: 5; left: 0; right: 0; bottom: calc(100% + 2px); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+#above > * { pointer-events: auto; }
+#tray { max-width: calc(100% - 12px); padding: 6px; background: var(--sheet); border: 2px solid var(--line); border-radius: var(--uneven); box-shadow: 0 4px 0 var(--shade); }
+.going { pointer-events: none !important; }
+#tray.going[hidden] { display: block !important; position: absolute; bottom: 0; }
+.colours { display: grid; grid-template-columns: repeat(8, 44px); }
+.sizes { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 2px dashed var(--line); margin-top: 6px; padding-top: 6px; }
+.colours button, .sizes button { display: grid; place-items: center; height: 44px; border-radius: 14px 12px 15px 11px; }
+#tray [aria-checked=true] { box-shadow: inset 0 0 0 3px var(--pen); }
+.sizes .squiggle { width: 64px; height: 30px; }
+#menu { display: grid; }
+#menu button { display: flex; align-items: center; gap: 12px; padding: 0 20px 0 12px; min-width: 170px; height: 48px; border-radius: 14px 12px 15px 11px; }
+#menu svg { width: 25px; height: 25px; flex: none; }
+.replay.skip {
+  display: flex; align-items: center; justify-content: center; gap: 8px; width: 116px; height: 48px; font-size: 20px;
+  background: var(--tape); color: var(--on-tape); border-radius: var(--uneven); box-shadow: 0 4px 0 var(--shade);
+}
+.replay.skip svg { width: 24px; height: 24px; }
+
+/* ---------------------------------------------------------------- friends who are here */
+
+#ledge { position: relative; flex: none; height: 40px; order: 0; }
+#peek { position: absolute; z-index: 4; right: 12px; bottom: 0; height: 44px; display: flex; align-items: flex-end; border-bottom: 3px solid var(--line); border-radius: 0 0 4px 3px; }
+#peek:active:enabled { transform: none; }
+.pal { --hair: color-mix(in srgb, var(--f), #4a2412 62%); position: relative; display: block; width: 44px; height: 44px; flex: none; }
+/* The ledge cuts them off, but not their names above. */
+#peek .pal { clip-path: inset(-90px -20px 0 -170px); }
+.pal .face { display: block; width: 44px; height: 44px; overflow: hidden; stroke: #2f241a; }
+.pal .skin { fill: var(--f); }
+.pal .hair { fill: var(--hair); stroke: none; }
+.pal .white { fill: #fff; stroke: none; }
+.pal .eye { fill: #2f241a; stroke: none; }
+.pal .eyes { transform-box: fill-box; transform-origin: center; }
+.pal .look { transition: translate .2s; }
+.pal .pencil { display: none; }
+.pal.busy .pencil { display: block; transform-box: fill-box; transform-origin: bottom; }
+.pal.busy .look { translate: -1.7px -1.7px; }
+.nametag {
+  position: absolute; bottom: calc(100% + 1px + var(--i, 0) * 22px); right: 0; max-width: 150px; overflow: hidden; text-overflow: ellipsis; padding: 2px 9px 0;
+  font-size: 16px; line-height: 1.3; white-space: nowrap; background: var(--f); color: #2f241a; border-radius: 10px 8px 3px 9px;
+  pointer-events: none; opacity: 0; transition: opacity .25s;
+}
+.pal.new .nametag { opacity: 1; }
+/* Somebody drawing is the only one named, so their name sits right above them. */
+.pal.busy .nametag { opacity: 1; bottom: calc(100% + 1px); }
+.rest { align-self: center; min-width: 28px; padding: 0 2px 0 4px; font-size: 18px; }
+.someone { align-self: center; display: grid; padding-right: 4px; }
+.someone svg { width: 22px; height: 22px; }
+
+/* ---------------------------------------------------------------- drawings, sign-in and messages */
+
+/* Typing and scrolling work here, though the canvas blocks both. */
+#screen {
+  position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
+  -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
+  padding: calc(var(--safe-t) + 16px) calc(var(--safe-r) + 16px) calc(var(--safe-b) + 28px) calc(var(--safe-l) + 16px);
+}
+.page { max-width: 448px; margin: 0 auto; }
+.page h1 { font-size: 34px; margin: 2px 0 10px; outline: none; }
+.page h2 { font-size: 25px; margin: 0 0 8px; }
+.page p { margin: 0 0 12px; }
+.doodle { display: block; width: 210px; max-width: 70%; height: auto; margin: 4px auto 8px; }
+
+/* Buttons and fields with a slightly uneven outline. */
+button.text, .page button:not(.ib, .link, .sheet), :is(#people, #clear) button:not(.ib) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 0 16px;
+  border: 2px solid var(--line); border-radius: var(--uneven);
+}
+button.primary:not(.link), :is(#people, #clear) button.primary:not(.ib) { background: var(--pen); border-color: var(--pen); color: var(--on-pen); font-weight: 600; }
+:is(#people, #clear) button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); font-weight: 600; }
+.page button svg, :is(#people, #clear) button svg { width: 25px; height: 25px; flex: none; }
+.page button.primary.ib { border-radius: var(--uneven); }
+
+.field { margin-bottom: 12px; }
+.field label { display: block; font-weight: 600; margin-bottom: 6px; }
+.field input {
+  display: block; width: 100%; min-width: 0; min-height: 48px; padding: 6px 14px; font-size: 16px;
+  background: var(--sheet); border: 2px solid var(--line); border-radius: var(--uneven);
+  -webkit-user-select: text; user-select: text; touch-action: manipulation;
+}
+.entry { display: flex; gap: 8px; }
+.entry input { flex: 1; }
+.page .hint, :is(#people, #clear) .hint { font-size: 14px; color: var(--soft); margin: 6px 0 0; }
+.error { color: var(--danger); min-height: 1.4em; font-weight: 600; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.who { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; color: var(--soft); }
+.page .who { margin-bottom: 10px; white-space: pre-wrap; column-gap: 0; }
+.who strong { color: var(--ink); overflow-wrap: anywhere; min-width: 0; }
+
+/* Each drawing is a sheet of paper held up with a piece of tape. */
+.drawings { list-style: none; padding: 0; margin: 24px 0 16px; display: grid; gap: 16px; }
+.page .drawings button {
+  position: relative; width: 100%; min-height: 72px; padding: 14px 16px 12px; display: flex; justify-content: space-between; align-items: center; gap: 14px; text-align: left;
+  background: var(--sheet); border: 2px solid var(--line); border-radius: var(--uneven); box-shadow: 0 3px 0 var(--shade);
+}
+.drawings button::before {
+  content: ''; position: absolute; top: -9px; left: 12%; width: 58px; height: 17px; background: var(--tape); transform: rotate(-3deg);
+  clip-path: polygon(0 0, 4% 20%, 0 40%, 4% 60%, 0 80%, 3% 100%, 100% 100%, 97% 80%, 100% 60%, 96% 40%, 100% 20%, 97% 0);
+}
+.drawings li:nth-child(4n + 2) button::before { left: 68%; transform: rotate(2deg); }
+.drawings li:nth-child(4n + 3) button::before { left: 38%; transform: rotate(-1.5deg); }
+.drawings li:nth-child(4n + 4) button::before { left: 20%; transform: rotate(3deg); }
+.drawings .name { min-width: 0; overflow-wrap: anywhere; font-size: 23px; }
+.drawings .date { flex: none; font-size: 15px; color: var(--soft); }
+.empty { text-align: center; padding: 16px 12px 4px; }
+
+#notice {
+  position: fixed; z-index: 9; left: calc(var(--safe-l) + 12px); right: calc(var(--safe-r) + 12px); top: calc(var(--safe-t) + 8px);
+  max-width: 456px; margin: 0 auto;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 16px; font-size: 15px; line-height: 1.35;
+  background: var(--sheet); color: var(--ink); border: 2px solid var(--line); border-radius: var(--uneven); box-shadow: 0 4px 0 var(--shade);
+  transition: opacity .18s, translate .24s cubic-bezier(.3, 1.5, .5, 1);
+}
+#notice, #notice-text { pointer-events: none; }
+#notice button { pointer-events: auto; }
+#notice[data-empty=true] { opacity: 0; translate: 0 -18px; }
+body:not(.drawing) #notice { top: auto; bottom: calc(var(--safe-b) + 8px); }
+body:not(.drawing) #notice[data-empty=true] { translate: 0 18px; }
+#notice #notice-text { flex: 1 1 10em; min-width: 0; }
+body.drawing #notice { top: calc(var(--safe-t) + 62px); }
+#notice:not([data-mood=''])[data-mood]::before {
+  content: ''; flex: none; width: 34px; height: 26px; background: currentColor;
+  -webkit-mask: var(--mood) center / contain no-repeat; mask: var(--mood) center / contain no-repeat;
+}
+#notice[data-mood=offline] { --mood: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 26' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M9 20c-4 0-6-2-6-5s2-5 5-4c0-4 4-7 9-7s8 3 9 7c4-1 6 2 6 4s-2 5-6 5zM7 24L27 2'/%3E%3C/svg%3E"); }
+#notice[data-mood=full] { --mood: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 26' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M5 3c8-1 16-1 24 0 1 7 1 13 0 20-8 1-16 1-24 0-1-7-1-13 0-20zM9 8c5 4 11-2 16 1M9 14c6-3 10 4 16 0M10 19c5-4 9 3 14-1'/%3E%3C/svg%3E"); }
+/* The words that just went stay on the slip while it leaves, and are then gone for a screen reader too. */
+@media (prefers-reduced-motion: no-preference) {
+  #notice-text:empty::after { content: attr(data-last); animation: gone 0s .2s forwards; }
+}
+@keyframes gone { to { visibility: hidden; } }
 
 .stats {
   position: fixed; top: calc(var(--safe-t) + 4px); left: calc(var(--safe-l) + 4px); z-index: 5;
@@ -84,126 +257,94 @@ button.action:disabled { opacity: 0.35; cursor: default; }
   background: rgb(0 0 0 / 0.75); color: #fff; font: 12px/1.4 ui-monospace, monospace; white-space: pre;
 }
 
-/* Drawings, sign-in and messages. Typing and scrolling work here, though the canvas blocks both. */
-[hidden] { display: none !important; }
-:root {
-  --card: #fff; --line: rgb(128 128 128 / 0.45); --accent: #1e63d6; --on-accent: #fff; --danger: #c62828;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --card: #2c2c2e; --accent: #6ea8ff; --on-accent: #101012; --danger: #ff8a80; }
-}
-#stage { position: relative; }
-#loading {
-  position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; text-align: center;
-  background: var(--bg); padding: 16px;
-}
-#top { flex: none; }
-#bar { display: flex; align-items: center; gap: 4px; padding: 4px 8px 0; min-height: 48px; }
-#heading { flex: 1; min-width: 0; }
-#bar h1 {
-  margin: 0; font-size: 17px; font-weight: 600;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-/* Always as tall as its line, so the bar and the paper keep their size when it fills and empties. */
-#here {
-  margin: 0; height: 16px; font-size: 13px; line-height: 16px; opacity: 0.75;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-/* Empty while connected, and then takes no room. Beside the title, so the paper never moves. */
-#offline { flex: none; margin: 0; font-size: 13px; font-weight: 600; line-height: 16px; }
-#offline:not(:empty) { padding: 2px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-button.text, .page button {
-  min-height: 44px; min-width: 44px; padding: 0 16px; margin: 0; border: 1px solid var(--line); border-radius: 22px;
-  background: transparent; color: var(--fg); font: inherit; cursor: pointer; touch-action: manipulation;
-}
-#bar button.text { border-color: transparent; padding: 0 12px; }
-button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-button:disabled { opacity: 0.5; }
-#screen {
-  position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y;
-  -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
-  padding: calc(var(--safe-t) + 16px) calc(var(--safe-r) + 16px) calc(var(--safe-b) + 16px) calc(var(--safe-l) + 16px);
-}
-.page { max-width: 480px; margin: 0 auto; }
-.page h1 { font-size: 22px; margin: 8px 0 16px; outline: none; }
-.page p { margin: 0 0 12px; line-height: 1.4; }
-.field { margin-bottom: 12px; }
-.field label { display: block; font-weight: 600; margin-bottom: 6px; }
-.field input {
-  display: block; width: 100%; min-height: 48px; padding: 8px 12px; font: inherit; font-size: 16px;
-  color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px;
-  -webkit-user-select: text; user-select: text; touch-action: manipulation;
-}
-.hint { font-size: 14px; opacity: 0.75; margin: 6px 0 0 !important; }
-.error { color: var(--danger); min-height: 1.4em; font-weight: 600; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-.who { margin: 0 0 20px !important; }
-.who button { margin-left: 4px; }
-.drawings { list-style: none; padding: 0; margin: 16px 0 0; display: grid; gap: 8px; }
-.drawings button {
-  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left;
-  border-radius: 12px; padding: 8px 16px; background: var(--card);
-}
-.drawings .name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
-.drawings .date { flex: none; font-size: 14px; opacity: 0.7; }
-.empty { margin-top: 24px !important; opacity: 0.85; }
-#notice {
-  position: fixed; z-index: 6; left: calc(var(--safe-l) + 8px); right: calc(var(--safe-r) + 8px); top: calc(var(--safe-t) + 8px);
-  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 14px; border-radius: 12px;
-  background: var(--card); color: var(--fg); box-shadow: 0 2px 10px rgb(0 0 0 / 0.35); font-size: 15px; line-height: 1.35;
-}
-#notice, #notice-text { pointer-events: none; }
-#notice button { pointer-events: auto; }
-#notice[data-empty=true] { opacity: 0; }
-body:not(.drawing) #notice { top: auto; bottom: calc(var(--safe-b) + 8px); }
-#notice #notice-text { flex: 1 1 12em; min-width: 0; }
-body.drawing #notice { top: calc(var(--safe-t) + 56px); }
-@media (orientation: landscape) and (max-height: 600px) {
-  #top { width: 84px; padding: 4px 0 0 4px; }
-  #bar { flex-direction: column; align-items: flex-start; padding: 0; gap: 0; }
-  #heading { width: 100%; }
-  #bar h1 {
-    font-size: 14px; white-space: normal; overflow-wrap: anywhere; padding: 0 8px; width: 100%;
-    display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical;
-  }
-  #here {
-    height: 48px; padding: 0 8px; white-space: normal; overflow-wrap: anywhere;
-    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
-  }
-  body.drawing #notice { top: calc(var(--safe-t) + 8px); left: calc(var(--safe-l) + 92px); right: calc(var(--safe-r) + 158px); }
-}
+/* ---------------------------------------------------------------- invites and approval codes */
 
-/* Invites, approval codes, the people panel and clearing. */
 .code { margin: 20px 0 0; padding: 0; border: 0; }
-.code h2 { font-size: 18px; margin: 0 0 8px; }
 details.code summary {
-  min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 600; touch-action: manipulation;
+  min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; touch-action: manipulation;
+  list-style: none; text-decoration: underline; text-underline-offset: 3px; width: max-content; max-width: 100%;
 }
+details.code summary::-webkit-details-marker { display: none; }
+details.code summary svg { width: 25px; height: 25px; flex: none; }
 details.code[open] summary { margin-bottom: 8px; }
-.confirmation { color: var(--accent); font-weight: 600; }
-.limit { padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
-#bar #people-btn { flex: none; }
+.confirmation { color: var(--pen); font-weight: 600; }
+.limit { padding: 12px 16px; background: var(--sheet); border: 2px solid var(--line); border-radius: var(--uneven); }
+.limit .doodle { width: 130px; }
+
+/* ---------------------------------------------------------------- panels: People, and clearing */
+
 #people, #clear {
-  width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; margin: auto;
-  padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--fg);
+  width: min(440px, calc(100vw - 20px)); max-height: calc(100% - 20px); overflow-y: auto; margin: auto auto 10px;
+  padding: 18px 18px 20px; color: var(--ink); background: var(--sheet); border: 2px solid var(--line); border-radius: 22px 18px 20px 24px / 18px 24px 22px 19px;
   -webkit-user-select: text; user-select: text; touch-action: pan-y; overscroll-behavior: contain;
 }
-#people::backdrop, #clear::backdrop { background: rgb(0 0 0 / 0.55); }
-:is(#people, #clear) h2 { font-size: 20px; margin: 0 0 12px; outline: none; }
-#people h3 { font-size: 17px; margin: 0 0 8px; }
-:is(#people, #clear) p { margin: 0 0 10px; line-height: 1.4; }
-:is(#people, #clear) button {
-  min-height: 44px; min-width: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 22px;
-  background: transparent; color: var(--fg); font: inherit; cursor: pointer; touch-action: manipulation;
+dialog.going:not([open]) { display: block; position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 8; }
+#people::backdrop, #clear::backdrop { background: rgb(30 18 8 / .55); }
+/* Stays at the top of a panel that scrolls, so the way to close it is always there. */
+.head {
+  position: sticky; top: -18px; z-index: 1; background: var(--sheet); display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 68px;
+  margin: -18px -18px 4px; padding: 14px 10px 0 18px; touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none;
 }
-:is(#people, #clear) button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-#clear button.danger { background: var(--danger); color: var(--on-accent); border-color: var(--danger); }
-#clear button:disabled { opacity: 0.5; }
+/* The top edge to pull the panel down by. */
+.head::before { content: ''; position: absolute; top: 8px; left: calc(50% - 22px); width: 44px; height: 5px; border-radius: 4px 3px 4px 2px; background: var(--line); }
+:is(#people, #clear) h2 { font-size: 28px; margin: 0; outline: none; }
+#people h3 { font-size: 22px; margin: 18px 0 4px; }
+:is(#people, #clear) p { margin: 0 0 10px; }
 .clear-part { margin-bottom: 16px; }
-.people { list-style: none; padding: 0; margin: 0 0 16px; display: grid; gap: 6px; }
-.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
-.people .nick { overflow-wrap: anywhere; font-weight: 600; margin-right: auto; }
-.tag { font-size: 13px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 10px; }
+.people { list-style: none; padding: 0; margin: 0 0 8px; }
+.people li { display: flex; align-items: center; gap: 10px; min-height: 54px; border-bottom: 2px dashed var(--line); }
+.people .nick { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 21px; }
+.people .you { color: var(--soft); font-size: 15px; }
+.people li > svg { width: 25px; height: 25px; flex: none; color: var(--soft); }
+.people .off .face { opacity: .4; }
+.dot { position: absolute; right: -2px; bottom: 1px; width: 14px; height: 14px; border: 2px solid var(--sheet); border-radius: 50%; background: var(--here); }
 .invite { margin-bottom: 12px; }
-.invite-code { font: 600 26px/1.2 ui-monospace, monospace; letter-spacing: 0.08em; margin: 4px 0 8px; user-select: text; -webkit-user-select: text; }
-.invite .link { font: 14px/1.3 ui-monospace, monospace; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.coded { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+:is(#people, #clear) .invite-code { margin: 0; font: 700 26px/1.3 ui-monospace, monospace; letter-spacing: .06em; user-select: text; -webkit-user-select: text; }
+.invite .link { font: 14px/1.3 ui-monospace, monospace; overflow-wrap: anywhere; color: var(--soft); user-select: text; -webkit-user-select: text; }
+.copy .b { opacity: 0; stroke-width: 3; }
+.copy.done .a { opacity: 0; }
+.copy.done .b { opacity: 1; }
+
+/* ---------------------------------------------------------------- narrow, and on its side */
+
+@media (max-width: 379px) {
+  .colours { grid-template-columns: repeat(4, 1fr); }
+  #tray { width: 260px; }
+  #menu button { width: 100%; }
+  .row, .tools { gap: 2px; }
+  .tools[data-on=eraser]::before { translate: calc(100% + 2px) 0; }
+  #toolbar { padding-left: 4px; padding-right: 4px; }
+}
+@media (orientation: landscape) and (max-height: 600px) {
+  #app { max-width: none; flex-direction: row; }
+  #top { width: 116px; }
+  #bar { flex-direction: column; align-items: flex-start; gap: 0; }
+  #heading { flex: none; width: 100%; }
+  #bar h1 {
+    font-size: 18px; white-space: normal; overflow-wrap: anywhere; padding: 0 8px;
+    display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical;
+  }
+  #stage { padding: 14px 8px 2px; }
+  #toolbar { width: 120px; padding: 4px 10px; display: flex; flex-direction: column; justify-content: center; }
+  .row { display: grid; grid-template-columns: 48px 48px; gap: 4px; }
+  .tools { grid-column: span 2; gap: 4px; }
+  .tools[data-on=eraser]::before { translate: calc(100% + 4px) 0; }
+  /* The ledge takes no width, and the friends sit under the tools. */
+  #ledge { width: 0; height: auto; }
+  /* They stand a little closer, so that three and a number stay clear of the paper. */
+  #peek { right: -116px; bottom: 6px; }
+  #peek .pal + .pal { margin-left: -8px; }
+  #above { left: auto; right: calc(100% + 4px); bottom: auto; top: 50%; translate: 0 -50%; align-items: flex-end; width: max-content; max-height: 100%; }
+  #tray { width: 212px; max-width: none; }
+  .colours { grid-template-columns: repeat(4, 1fr); }
+  #tray.going[hidden] { position: static; }
+  body.drawing #notice { top: calc(var(--safe-t) + 8px); left: calc(var(--safe-l) + 124px); right: calc(var(--safe-r) + 128px); }
+}
+
+/* Nothing moves while this person draws, or for someone who asked for less motion. */
+body.inking *, body.inking *::before { transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; }
+  button:active:enabled { transform: none; }
+}

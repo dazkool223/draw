@@ -1,6 +1,6 @@
 import { test, expect as baseExpect, type Browser, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import { FakeSupabase } from './fake-supabase';
-import { drag, maxDiff, px, replayButton, shot } from './helpers';
+import { drag, maxDiff, openMore, pressReplay, px, replayButton, shot } from './helpers';
 
 // Several browsers and many screenshots: a busy computer needs longer. A failing test still fails, only later.
 const expect = baseExpect.configure({ timeout: 15000 });
@@ -236,6 +236,7 @@ test.describe('opening', () => {
     const bea = fake.userByNickname('Bea');
     const clearAndRestore = async (restore: boolean) => {
       for (const name of restore ? ['Clear the drawing', 'Restore'] : ['Clear the drawing']) {
+        await openMore(bob);
         await bob.getByRole('button', { name: 'Clear', exact: true }).click();
         const dialog = bob.getByRole('dialog', { name: 'Clear and restore' });
         await dialog.getByRole('button', { name }).click();
@@ -283,6 +284,7 @@ test.describe('opening', () => {
     await has(bea, 1);
     await toList(ann);
     for (const name of ['Clear the drawing', 'Restore']) {
+      await openMore(bea);
       await bea.getByRole('button', { name: 'Clear', exact: true }).click();
       const dialog = bea.getByRole('dialog', { name: 'Clear and restore' });
       await dialog.getByRole('button', { name }).click();
@@ -343,9 +345,9 @@ test.describe('opening', () => {
       await ann.waitForTimeout(300);
       expect(await everReplayed(samples)).toBe(false);
       // The button still works.
-      await replayButton(ann).click();
+      await pressReplay(ann);
       await playing(ann);
-      await replayButton(ann).click();
+      await pressReplay(ann);
 
       await toList(ann);
       fake.settings.longest_replay_seconds = 15;
@@ -513,6 +515,7 @@ test.describe('coming back', () => {
     await away(ann, true);
     fake.muted = true;
     await bea.evaluate(() => window.dispatchEvent(new Event('online')));
+    await openMore(bea);
     await bea.getByRole('button', { name: 'Clear', exact: true }).click();
     await bea.getByRole('button', { name: 'Clear the drawing' }).click();
     await expect.poll(() => fake.live(id).length).toBe(0);
@@ -538,6 +541,7 @@ test.describe('coming back', () => {
     // Ann hears of neither until she is back, so to her the strokes never went.
     fake.muted = true;
     for (const name of ['Clear the drawing', 'Restore']) {
+      await openMore(bea);
       await bea.getByRole('button', { name: 'Clear', exact: true }).click();
       const dialog = bea.getByRole('dialog', { name: 'Clear and restore' });
       await dialog.getByRole('button', { name }).click();

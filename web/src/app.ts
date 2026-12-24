@@ -1,5 +1,6 @@
 import type { AuthError, Session } from '@supabase/supabase-js';
 import { Absence } from './absence';
+import { Arriving } from './arriving';
 import type { Stroke } from './document';
 import type { Editor } from './editor';
 import { Follower } from './follow';
@@ -8,9 +9,11 @@ import { readLine } from './line-message';
 import { LineSender } from './line-sender';
 import { Live } from './live';
 import { lastPosition } from './missed';
+import { arrest, move } from './motion';
 import { offline, onOffline } from './net';
 import { Outbox, type Stored } from './outbox';
 import { Pace } from './pace';
+import { Peek } from './peek';
 import { Place, type Answer } from './place';
 import { Here, hereText } from './presence';
 import { authed, db, isNetworkProblem, rpc, say, ServerError, unwrap } from './server';
@@ -19,6 +22,7 @@ import { h, listScreen, loadingScreen, messageScreen, nicknameScreen, type Drawi
 import { approvalProblem, CODE_RULE, codeInHash, inviteProblem, readCode } from './invite';
 import { closeClear, openClear } from './clear';
 import { closePeople, openPeople } from './people';
+import { wireSheet } from './sheet';
 import { loadDrawing, rowStroke, Sync, type Loaded, type Problem, type Row } from './sync';
 
 const DRAWING_HASH = /^#\/d\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
@@ -67,6 +71,11 @@ class App {
   private retry = byId<HTMLButtonElement>('notice-retry');
   private close = byId<HTMLButtonElement>('notice-close');
   private offlineLabel = byId('offline');
+  private peek = new Peek(byId<HTMLButtonElement>('peek'));
+  /** Other people's lines that are on their way now. */
+  private arriving = new Arriving(() => this.showHere());
+  /** Who was here at the last look. */
+  private present: string[] = [];
 
   private me = '';
   private nickname = '';
@@ -116,10 +125,13 @@ class App {
     this.editor.doc.onChange(() => this.absence?.changed());
     this.editor.addClear((opener) => this.openClear(opener));
     byId('back').addEventListener('click', () => this.back());
-    byId('people-btn').addEventListener('click', (e) => {
-      const s = this.shown;
-      if (s) openPeople({ canvas: s.canvas, me: this.me, drawingName: s.name, opener: e.currentTarget as HTMLElement, here: this.here });
-    });
+    for (const id of ['people-btn', 'peek']) {
+      byId(id).addEventListener('click', (e) => {
+        const s = this.shown;
+        if (s) openPeople({ canvas: s.canvas, me: this.me, drawingName: s.name, opener: e.currentTarget as HTMLElement, here: this.here });
+      });
+    }
+    for (const id of ['people', 'clear']) wireSheet(byId<HTMLDialogElement>(id));
     this.retry.addEventListener('click', () => this.syncs.forEach((s) => s.retryNow()));
     this.close.addEventListener('click', () => this.say(''));
     addEventListener('hashchange', () => this.me && void this.route());
@@ -268,7 +280,7 @@ class App {
         history.replaceState(null, '', `${location.pathname}${location.search}#/d/${r.canvas}`);
         return this.route();
       }
-      this.show(messageScreen('Could not join', inviteProblem(r?.result ?? 'wrong'), [['My drawings', () => this.home()]]));
+      this.show(messageScreen('Could not join', inviteProblem(r?.result ?? 'wrong'), [['My drawings', () => this.home()]], r?.result === 'full' ? 'full' : undefined));
     } catch (e) {
       if (visit === this.visit) this.fail(e, () => void this.route());
     }
@@ -407,6 +419,7 @@ class App {
       // Before the cover comes off, so the finished picture is never seen ahead of a replay.
       this.follow(sync, loaded, asked);
       this.loading.hidden = true;
+      this.turnPage();
       this.saving();
     } catch (e) {
       if (ctl.signal.aborted || visit !== this.visit) return;
@@ -502,7 +515,10 @@ class App {
       announce: (message) => follower.announce(message),
       line: (message) => {
         const line = readLine(message);
-        if (line) this.editor.view.playLine(line);
+        if (!line) return;
+        const playing = this.editor.view.playLine(line);
+        if (line.end) this.arriving.done(line.id);
+        else if (playing) this.arriving.heard(line.id);
       },
       joined: (again) => {
         // Whatever was missed before the channel was joined, or while it was lost, shows up now.
@@ -575,7 +591,11 @@ class App {
   private apply(sync: Sync, rows: Row[]): void {
     const put: Stroke[] = [];
     const remove: string[] = [];
+    // A clear turns the old page over, so it is copied before the lines go.
+    if (rows.some((r) => r.deleted && r.clear_revision !== null)) this.turnPage(true);
     for (const r of rows) {
+      // Saved or taken back, the line is no longer on its way.
+      this.arriving.done(r.group_id);
       if (r.deleted) {
         remove.push(r.id);
         continue;
@@ -623,7 +643,30 @@ class App {
   }
 
   private showHere(): void {
-    this.hereLine.textContent = hereText((this.here?.others ?? []).map((p) => p.nickname));
+    const others = this.here?.others ?? [];
+    // The line of somebody who has left must not pass to whoever stayed; one still coming is heard again at once.
+    if (this.present.some((id) => !others.some((p) => p.id === id))) this.arriving.clear();
+    this.present = others.map((p) => p.id);
+    this.hereLine.textContent = hereText(others.map((p) => p.nickname));
+    this.peek.show(others, this.arriving.any);
+  }
+
+  /**
+   * A page turns over: a blank one on opening a drawing, or the old picture after a clear. It lies
+   * over the paper only while it moves, and takes no taps.
+   */
+  private turnPage(old = false): void {
+    const leaf = byId('leaf');
+    arrest(leaf);
+    leaf.replaceChildren();
+    const turning = move(leaf, [{ visibility: 'visible', transform: 'none' }, { opacity: 1, offset: 0.8 }, { visibility: 'visible', transform: 'rotateX(100deg)', opacity: 0.3 }], 420, { easing: 'ease-in' });
+    if (!turning || !old) return;
+    const copy = document.createElement('canvas');
+    const cache = byId('paper').querySelector('canvas')!;
+    copy.width = copy.height = cache.width;
+    copy.getContext('2d')!.drawImage(cache, 0, 0);
+    leaf.append(copy);
+    turning.onfinish = () => leaf.replaceChildren();
   }
 
   /** Stops showing the drawing. A line being drawn is dropped, so it can never land in the next drawing. */
@@ -641,7 +684,11 @@ class App {
     this.follower = this.live = this.here = null;
     this.absence?.stop();
     this.absence = null;
-    this.showHere();
+    this.arriving.clear();
+    this.present = [];
+    this.peek.reset();
+    this.hereLine.textContent = '';
+    this.editor.closeTray();
     closePeople();
     closeClear();
     this.editor.view.abort();
@@ -684,7 +731,7 @@ class App {
     if (!(e instanceof ServerError) || e.kind === 'unreachable' || e.kind === 'rate') actions.push(['Try again', again]);
     if (this.me) actions.push(['My drawings', () => this.home()]);
     const title = e instanceof ServerError && e.code === 'not_found' ? 'Drawing not found' : "That did not work";
-    const screen = messageScreen(title, say(e), actions);
+    const screen = messageScreen(title, say(e), actions, e instanceof ServerError && e.kind === 'unreachable' ? 'offline' : undefined);
     this.show(screen);
     if (e instanceof ServerError && e.kind === 'unreachable') {
       this.again = again;
@@ -733,7 +780,13 @@ class App {
     const kept = stuck === 'unreachable' && navigator.onLine === false && this.outbox.safe;
     const text = this.note || (kept ? KEPT_OFFLINE : stuck ? say(PROBLEMS[stuck]) : this.waited ? 'Saving…' : '');
     // Only a change is written, so the same words are not read out again.
-    if (this.noticeText.textContent !== text) this.noticeText.textContent = text;
+    if (this.noticeText.textContent !== text) {
+      // Kept only for the eye, while the message slips away.
+      this.noticeText.dataset.last = text ? '' : (this.noticeText.textContent ?? '');
+      this.noticeText.textContent = text;
+    }
+    // A small drawing goes with the messages about being offline or full.
+    this.notice.dataset.mood = !this.note && stuck === 'unreachable' ? 'offline' : /is full|drawing right now/.test(text) ? 'full' : '';
     this.notice.dataset.empty = String(!text);
     this.retry.hidden = this.note !== '' || stuck !== 'unreachable';
     this.close.hidden = this.note === '';

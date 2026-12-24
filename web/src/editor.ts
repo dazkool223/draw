@@ -1,5 +1,6 @@
 import { Document, type Stroke } from './document';
 import { CanvasView } from './canvas-view';
+import { move, setInking } from './motion';
 import type { LineHooks } from './line-sender';
 import { buildToolbar, type Toolbar, type ToolState } from './toolbar';
 import { UndoStack } from './undo';
@@ -24,6 +25,7 @@ export interface Editor {
   hooks: EditorHooks;
   refresh(): void;
   addClear: Toolbar['addClear'];
+  closeTray(): void;
 }
 
 /** Builds the canvas and toolbar inside the page's #paper and #toolbar. */
@@ -48,7 +50,10 @@ export function mountEditor(): Editor {
       undoStack.push(group);
       recordRaw(group, raw);
     },
-    onDrawingChange: () => refresh(),
+    onDrawingChange: () => {
+      setInking(view.drawing);
+      refresh();
+    },
     onReplayChange: () => refresh(),
     onInterrupt: () => hooks.onInterrupt?.(),
     line: {
@@ -70,6 +75,7 @@ export function mountEditor(): Editor {
       if (group) {
         doc.removeGroup(group);
         hooks.onUndo?.(group);
+        move(document.getElementById('paper'), [{}, { translate: '-6px 0' }, { translate: '2px 0' }, {}], 200);
       }
       refresh();
     },
@@ -104,5 +110,5 @@ export function mountEditor(): Editor {
     stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom),
   );
 
-  return { doc, view, undoStack, hooks, refresh, addClear: toolbar.addClear };
+  return { doc, view, undoStack, hooks, refresh, addClear: toolbar.addClear, closeTray: toolbar.close };
 }

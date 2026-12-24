@@ -10,6 +10,8 @@ export interface Shot {
 /** `settle: false` skips waiting for frames, for pages whose clock is faked. */
 export async function shot(page: Page, settle = true): Promise<Shot> {
   if (settle) await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  // A turning page, or a tray or panel on its way out, lies over the paper for a moment.
+  if (settle) await page.evaluate(() => Promise.all(['leaf', 'tray', 'people', 'clear'].flatMap((id) => document.getElementById(id)?.getAnimations() ?? []).map((a) => a.finished.catch(() => {}))));
   const png = await page.locator('#paper').screenshot();
   const out = await page.evaluate(async (b64) => {
     const img = new Image();
@@ -64,6 +66,8 @@ export function inkBox(s: Shot) {
 }
 
 export async function paperBox(page: Page) {
+  // An undo nudges the paper for a moment; it is measured where it comes to rest.
+  await page.evaluate(() => Promise.all((document.getElementById('paper')?.getAnimations() ?? []).map((a) => a.finished.catch(() => {}))));
   const b = await page.locator('#paper').boundingBox();
   if (!b) throw new Error('no paper');
   return b;
@@ -87,7 +91,28 @@ export async function drag(page: Page, from: [number, number], to: [number, numb
   await page.mouse.up();
 }
 
-export const pick = (page: Page, name: string) => page.getByRole('radio', { name, exact: true }).click();
+/** The tray's opener. Colours and sizes share the one tray. */
+export const colourButton = (page: Page) => page.getByRole('button', { name: /^Colour:/ });
+export const moreButton = (page: Page) => page.getByRole('button', { name: 'More', exact: true });
+
+async function open(button: ReturnType<typeof moreButton>) {
+  if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+}
+/** Waits for what opened to settle, so that its buttons have their own size. */
+export async function openTray(page: Page) {
+  await open(colourButton(page));
+  await page.evaluate(() => Promise.all((document.getElementById('tray')!.getAnimations({ subtree: true })).map((a) => a.finished.catch(() => {}))));
+}
+export const openMore = (page: Page) => open(moreButton(page));
+
+/** Chooses a tool, colour or size. Colours and sizes are in the tray, which is closed again after. */
+export async function pick(page: Page, name: string) {
+  const radio = page.getByRole('radio', { name, exact: true });
+  if (name === 'Pen' || name === 'Eraser') return radio.click();
+  await openTray(page);
+  await radio.click();
+  await colourButton(page).click();
+}
 
 /** True when any pixel within `r` pixels of the point is not white. */
 export function inkNear(s: Shot, fx: number, fy: number, r = 4): boolean {
@@ -148,4 +173,11 @@ export async function record(page: Page) {
   return () => page.evaluate(() => (window as unknown as { rec: PointerRecord[] }).rec);
 }
 
-export const replayButton = (page: Page) => page.getByRole('button', { name: /^(Replay|Skip)$/ });
+/** The one button that reads "Replay" in "more", and "Skip" above the toolbar while a replay plays. */
+export const replayButton = (page: Page) => page.locator('[data-replay]');
+
+/** Taps Replay, through "more", or Skip. */
+export async function pressReplay(page: Page) {
+  if ((await replayButton(page).getAttribute('aria-label')) === 'Replay') await openMore(page);
+  await replayButton(page).click();
+}

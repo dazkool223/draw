@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { at, drag, inkBox, inkGap, isWhite, paperBox, pick, px, shot, thickness } from './helpers';
+import { at, drag, inkBox, inkGap, isWhite, openTray, paperBox, pick, px, shot, thickness } from './helpers';
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/?local');
@@ -9,6 +9,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('toolbar offers eight colours and three sizes, each at least 44px, with one selected', async ({ page }) => {
+  await openTray(page);
   const colours = page.getByRole('radiogroup', { name: 'Colour' }).getByRole('radio');
   const sizes = page.getByRole('radiogroup', { name: 'Pen size' }).getByRole('radio');
   await expect(colours).toHaveCount(8);
@@ -21,7 +22,7 @@ test('toolbar offers eight colours and three sizes, each at least 44px, with one
     }
     await expect(group.and(page.locator('[aria-checked=true]'))).toHaveCount(1);
   }
-  await pick(page, 'Blue');
+  await page.getByRole('radio', { name: 'Blue', exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Blue', exact: true })).toHaveAttribute('aria-checked', 'true');
   await expect(page.getByRole('radio', { name: 'Black', exact: true })).toHaveAttribute('aria-checked', 'false');
 });

@@ -70,7 +70,7 @@ const open = (link: string) => '/' + Q + link.slice(link.indexOf('#'));
 async function useCode(page: Page, text: string) {
   await listShown(page);
   const field = page.getByLabel('Code', { exact: true });
-  if (!(await field.isVisible())) await page.getByText('Have an invite or approval code?').click();
+  if (!(await field.isVisible())) await page.getByText('Use a code').click();
   await field.fill(text);
   await page.getByRole('button', { name: 'Use code' }).click();
 }
