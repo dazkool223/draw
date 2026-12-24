@@ -128,6 +128,8 @@ test.describe('strokes between two people', () => {
 
 test.describe('missed announcements', () => {
   test('a lost announcement in the middle is repaired by the next one', async ({ browser }, info) => {
+    // The messages of a line being drawn would show it without any announcement.
+    fake.dropLine = () => true;
     const { ann, bob } = await pair(browser, info);
     await pick(ann, 'Red');
     await drag(ann, [0.2, 0.2], [0.8, 0.2]);
@@ -144,6 +146,7 @@ test.describe('missed announcements', () => {
   });
 
   test('a lost last announcement is repaired by the regular check', async ({ browser }, info) => {
+    fake.dropLine = () => true;
     const { ann, bob } = await pair(browser, info, { followMs: 300 });
     fake.dropAnnouncements(1);
     await pick(ann, 'Red');
@@ -154,6 +157,7 @@ test.describe('missed announcements', () => {
   });
 
   test('without the regular check a lost last announcement stays lost, so the check is what repairs it', async ({ browser }, info) => {
+    fake.dropLine = () => true;
     const { ann, bob } = await pair(browser, info);
     fake.dropAnnouncements(1);
     await drag(ann, [0.2, 0.5], [0.8, 0.5]);
@@ -356,6 +360,8 @@ test.describe('while a request is on its way', () => {
   });
 
   test('a save that is stuck does not hold up a friend\'s line for more than a moment', async ({ browser }, info) => {
+    // Without the messages of the line being drawn, so that it is the fetch that brings it.
+    fake.dropLine = () => true;
     const { ann, bob, id, annId } = await pair(browser, info, { holdMs: 200 });
     const stuck = fake.inject((r) => r.path === 'rpc/draw_save_stroke' && r.user === annId, { kind: 'delay', ms: 2000 });
     await drag(ann, [0.2, 0.8], [0.8, 0.8]);

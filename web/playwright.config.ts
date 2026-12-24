@@ -1,13 +1,14 @@
 import { defineConfig, devices } from '@playwright/test';
 
-const PORT = 4173;
+// PORT and NO_BUILD let parts of the suite run side by side against one finished build.
+const PORT = Number(process.env.PORT ?? 4173);
 export default defineConfig({
   testDir: 'tests',
   fullyParallel: true,
   reporter: 'list',
   use: { baseURL: `http://127.0.0.1:${PORT}/` },
   webServer: {
-    command: 'npm run build && node scripts/serve.mjs',
+    command: process.env.NO_BUILD ? 'node scripts/serve.mjs' : 'npm run build && node scripts/serve.mjs',
     url: `http://127.0.0.1:${PORT}/`,
     reuseExistingServer: false,
     timeout: 120_000,

@@ -37,7 +37,8 @@ export class Replayer {
   private raf = 0;
   private scale = 1;
 
-  constructor(private host: HTMLElement, private before: HTMLElement) {
+  /** `before` gives the element the replay's canvases go under, asked each time a replay starts. */
+  constructor(private host: HTMLElement, private before: () => HTMLElement) {
     for (const c of [this.base, this.live]) {
       c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
       c.setAttribute('aria-hidden', 'true');
@@ -69,8 +70,9 @@ export class Replayer {
     this.speed = Math.max(1, this.total / settings.replayMaxTotalMs);
     this.next = 0;
     this.t0 = -1;
-    this.host.insertBefore(this.base, this.before);
-    this.host.insertBefore(this.live, this.before);
+    const before = this.before();
+    this.host.insertBefore(this.base, before);
+    this.host.insertBefore(this.live, before);
     this.resize(px, scale);
     this.raf = requestAnimationFrame(this.frame);
   }

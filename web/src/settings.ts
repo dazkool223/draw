@@ -23,6 +23,14 @@ export const settings = {
   followMs: 30000,
   /** The longest a fetch waits for a save's answer, which usually makes the fetch unnecessary. */
   holdMs: 1000,
+  /** How often the points of a line being drawn are sent. */
+  updatesPerSecond: 10,
+  /** How far behind another person's line is played, to absorb uneven arrival. */
+  smoothingDelayMs: 100,
+  /** A live line that stays silent and unsaved this long is taken off. */
+  abandonedMs: 10000,
+  /** A finished line that plays this far behind is shown whole. */
+  behindMs: 2000,
   /** The shortest wait before the live channel is joined again; later waits are multiples of it. */
   liveRetryMs: 1000,
 };
@@ -40,7 +48,13 @@ for (const [k, v] of new URLSearchParams(location.search)) {
 const CACHE_KEY = 'draw.settings';
 
 /** The columns of the draw_settings row this page uses, with the range the database allows. */
-const RANGES = { points_before_split: [200, 5000], longest_replay_seconds: [0, 60] } as const;
+const RANGES = {
+  points_before_split: [200, 5000],
+  longest_replay_seconds: [0, 60],
+  updates_per_second: [1, 30],
+  smoothing_delay_ms: [0, 500],
+  abandoned_line_seconds: [3, 60],
+} as const;
 type Row = Partial<Record<keyof typeof RANGES, number>>;
 
 /** Keeps only the values that are whole numbers inside their allowed range. */
@@ -59,6 +73,9 @@ function apply(row: Row): void {
   // 0 turns off automatic replay (a later ticket); the Replay button then keeps the built-in 15 s.
   if (row.longest_replay_seconds !== undefined && !fromUrl.has('replayMaxTotalMs'))
     settings.replayMaxTotalMs = row.longest_replay_seconds > 0 ? row.longest_replay_seconds * 1000 : 15000;
+  if (row.updates_per_second !== undefined && !fromUrl.has('updatesPerSecond')) settings.updatesPerSecond = row.updates_per_second;
+  if (row.smoothing_delay_ms !== undefined && !fromUrl.has('smoothingDelayMs')) settings.smoothingDelayMs = row.smoothing_delay_ms;
+  if (row.abandoned_line_seconds !== undefined && !fromUrl.has('abandonedMs')) settings.abandonedMs = row.abandoned_line_seconds * 1000;
 }
 
 /** Uses the last row read, or the built-in values when there is none. */

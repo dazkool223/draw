@@ -3,6 +3,8 @@ import type { Stroke } from './document';
 import type { Editor } from './editor';
 import { Follower } from './follow';
 import { newId } from './ids';
+import { readLine } from './line-message';
+import { LineSender } from './line-sender';
 import { Live } from './live';
 import { Here, hereText } from './presence';
 import { authed, db, isNetworkProblem, rpc, say, ServerError, unwrap } from './server';
@@ -380,6 +382,10 @@ class App {
     here.subscribe(() => this.showHere());
     const live = new Live(id, this.me, {
       announce: (message) => follower.announce(message),
+      line: (message) => {
+        const line = readLine(message);
+        if (line) this.editor.view.playLine(line);
+      },
       joined: (again) => {
         // Whatever was missed before the channel was joined, or while it was lost, shows up now.
         follower.check();
@@ -393,6 +399,10 @@ class App {
     this.follower = follower;
     this.here = here;
     this.live = live;
+    this.editor.hooks.line = new LineSender(
+      (message) => live.sendLine(message),
+      () => live.canSend && here.others.length > 0,
+    );
     live.start();
   }
 
@@ -411,6 +421,8 @@ class App {
       if (s && !sync.isGone(s.group)) put.push(s);
     }
     this.editor.doc.merge({ put, remove });
+    // A line taken back stops playing, even when none of it ever reached the drawing here.
+    for (const r of rows) if (r.deleted) this.editor.view.dropLine(r.group_id);
     this.editor.refresh();
   }
 
@@ -428,6 +440,8 @@ class App {
     this.showHere();
     closePeople();
     this.editor.view.abort();
+    this.editor.hooks.line = undefined;
+    this.editor.view.clearLines();
     this.editor.view.stopReplay();
     this.shell.hidden = true;
     this.top.hidden = true;

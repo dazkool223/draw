@@ -1,5 +1,6 @@
 import { Document, type Stroke } from './document';
 import { CanvasView } from './canvas-view';
+import type { LineHooks } from './line-sender';
 import { buildToolbar, type ToolState } from './toolbar';
 import { UndoStack } from './undo';
 import { mountStats, recordRaw } from './stats';
@@ -10,6 +11,8 @@ export interface EditorHooks {
   onStroke?: (stroke: Stroke) => void;
   /** A line was undone: all its parts are already off the canvas. */
   onUndo?: (group: string) => void;
+  /** The line under the finger, as it grows. */
+  line?: LineHooks;
 }
 
 export interface Editor {
@@ -44,6 +47,12 @@ export function mountEditor(): Editor {
     },
     onDrawingChange: () => refresh(),
     onReplayChange: () => refresh(),
+    line: {
+      start: (s) => hooks.line?.start(s),
+      point: (x, y, t) => hooks.line?.point(x, y, t),
+      end: (x, y, parts) => hooks.line?.end(x, y, parts),
+      abort: () => hooks.line?.abort(),
+    },
   });
 
   const toolbar = buildToolbar(

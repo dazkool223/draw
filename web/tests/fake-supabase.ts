@@ -89,6 +89,15 @@ interface Here {
   meta: Record<string, unknown>;
 }
 
+/** A `line` message as it went through the fake. */
+export interface SentLine {
+  from: string | null;
+  canvas: string;
+  payload: any;
+  /** Date.now() when it reached the fake. */
+  at: number;
+}
+
 interface Reply {
   status: number;
   body?: unknown;
@@ -158,6 +167,12 @@ export class FakeSupabase {
   /** The next this many announcements are lost. */
   private dropNext = 0;
   private cut = new Set<string>();
+  /** Every `line` message a phone sent. */
+  lines: SentLine[] = [];
+  /** Returning true loses a `line` message on its way. */
+  dropLine: ((line: SentLine) => boolean) | null = null;
+  /** `line` messages waiting to be delivered; null when they go straight through. */
+  private held: Array<() => void> | null = null;
   private present: Here[] = [];
   private presenceRef = 0;
 
@@ -334,6 +349,49 @@ export class FakeSupabase {
     this.track(null, canvas, key, {});
   }
 
+  /** Keeps `line` messages back until `releaseLines`, as a connection that stalls does. */
+  holdLines(): void {
+    this.held ??= [];
+  }
+
+  /** Delivers what was held, all at once and in order. */
+  releaseLines(): void {
+    const held = this.held ?? [];
+    this.held = null;
+    held.forEach((deliver) => deliver());
+  }
+
+  /** Puts a `line` message with any payload at all on the drawing's channel, as a hostile phone could. */
+  sendLine(canvas: string, payload: unknown): void {
+    this.relayLine(null, canvas, Buffer.from(JSON.stringify(payload ?? null)));
+  }
+
+  /** A phone's binary broadcast (kind 3): the service passes it on to the others on the channel. */
+  private pushed(from: Sock, frame: Buffer): void {
+    if (frame[0] !== 3) return;
+    const [, joinRef, ref, topicLen, eventLen, meta, encoding] = frame;
+    let at = 7 + joinRef + ref;
+    const topic = frame.subarray(at, (at += topicLen)).toString();
+    const event = frame.subarray(at, (at += eventLen)).toString();
+    const body = frame.subarray(at + meta);
+    const joined = from.topics.get(topic);
+    if (!joined || encoding !== 1 || event !== 'line') return;
+    const line: SentLine = { from: from.user, canvas: joined.canvas, payload: JSON.parse(body.toString()), at: Date.now() };
+    this.lines.push(line);
+    if (!this.dropLine?.(line)) this.relayLine(from, joined.canvas, body);
+  }
+
+  private relayLine(from: Sock | null, canvas: string, body: Buffer): void {
+    const topic = Buffer.from(`realtime:draw:${canvas}`);
+    const event = Buffer.from('line');
+    const frame = Buffer.concat([Buffer.from([4, topic.length, event.length, 0, 1]), topic, event, body]);
+    const deliver = () => {
+      for (const s of this.sockets) if (s !== from && s.topics.has(topic.toString())) this.send(s, () => s.ws.send(frame));
+    };
+    if (this.held) this.held.push(deliver);
+    else deliver();
+  }
+
   /** A drawing's revision rises: the announcement goes to everybody on its channel, in the same step. */
   private bump(c: Canvas): void {
     c.revision++;
@@ -379,7 +437,7 @@ export class FakeSupabase {
       for (const topic of [...sock.topics.keys()]) this.leaveTopic(sock, topic);
     });
     ws.onMessage((raw) => {
-      if (typeof raw !== 'string') return;
+      if (typeof raw !== 'string') return this.pushed(sock, raw);
       const [joinRef, ref, topic, event, payload] = JSON.parse(raw);
       this.message(sock, joinRef, ref, topic, event, payload ?? {});
     });
@@ -429,7 +487,7 @@ export class FakeSupabase {
         this.push(sock, joinRef, null, topic, 'phx_close', {});
         return;
       default:
-        // Phones may show they are here but may not announce anything.
+        // Nothing else a phone pushes is allowed. A line arrives as a binary frame instead.
         return reply('error', { reason: 'not allowed' });
     }
   }

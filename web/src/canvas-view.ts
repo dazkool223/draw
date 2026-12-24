@@ -1,6 +1,10 @@
+import { Bake } from './bake';
 import { CANVAS_UNITS, Document, type DocChange, type Stroke } from './document';
 import { clampUnit, drawStroke } from './ink';
 import { newId } from './ids';
+import type { LineMessage } from './line-message';
+import type { LineHooks } from './line-sender';
+import { LiveLines } from './live-lines';
 import { Replayer } from './replay';
 import { settings } from './settings';
 import { Smoother, simplify, split } from './shape';
@@ -19,15 +23,13 @@ export interface ViewOptions {
   onDrawingChange: () => void;
   /** Called when a replay starts or ends. */
   onReplayChange: () => void;
+  /** Told about the line under the finger as it grows. */
+  line: LineHooks;
 }
 
 // The paper is solid white, so an eraser stroke is a white stroke: the live preview over the cache
 // and the final result in the cache come out identical.
 const PAPER = '#ffffff';
-
-// A long line in progress is baked into an offscreen canvas in chunks this long, so each frame
-// reshapes only the newest few hundred points instead of the whole stroke.
-const LIVE_CHUNK = 300;
 
 /** The box a stroke's points lie in, in canvas units, and the half width that its ink adds around it. */
 interface Box {
@@ -41,22 +43,28 @@ interface Box {
 // Anti-aliasing paints a pixel or two beyond the line itself.
 const FRINGE_PX = 3;
 
-/** Two stacked canvases: finished strokes cached on one, only the stroke in progress redrawn on the other. */
+/**
+ * Two stacked canvases: finished strokes cached on one, only the stroke in progress redrawn on the
+ * other. Other people's lines in progress play on a third one between them.
+ */
 export class CanvasView {
   private cache = document.createElement('canvas');
   private live = document.createElement('canvas');
   private cacheCtx = this.cache.getContext('2d')!;
   private liveCtx = this.live.getContext('2d')!;
-  private baked = document.createElement('canvas');
-  private bakedCtx = this.baked.getContext('2d')!;
-  /** Index of the last point already baked into `baked`. */
-  private bakedTo = 0;
+  private bake = new Bake();
   private scale = 1;
   private current: Stroke | null = null;
   private smoother = new Smoother();
   private rawLast: [number, number] = [0, 0];
   private activePointer: number | null = null;
   private lastTime = 0;
+  /** When the line began, and the time its newest point carries for the other phones. */
+  private startTime = 0;
+  private liveTime = 0;
+  /** The lines started here, which are never played back to this page. */
+  private mine = new Set<string>();
+  private lines: LiveLines;
   private frame = 0;
   private replayer: Replayer;
 
@@ -78,7 +86,14 @@ export class CanvasView {
     this.ring.setAttribute('aria-hidden', 'true');
     this.ring.hidden = true;
     host.appendChild(this.ring);
-    this.replayer = new Replayer(host, this.live);
+    this.lines = new LiveLines(host, this.live, {
+      saved: (id) => this.doc.strokes.filter((s) => s.group === id).length,
+      canRelease: () => !this.replayer.active,
+      // The same step that drops the preview paints the saved strokes, so there is no frame with neither.
+      release: (id) => this.merged(this.doc.strokes.filter((s) => s.group === id), []),
+    });
+    // A replay's canvases go under the lines being drawn now.
+    this.replayer = new Replayer(host, () => this.lines.element ?? this.live);
     doc.onChange((c) => this.docChanged(c));
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
@@ -103,7 +118,14 @@ export class CanvasView {
       gapBeforeMs: i > 0 && strokes[i - 1].group === stroke.group ? 0 : undefined,
     }));
     this.replayer.start(
-      { items, paintBase: null, onEnd: () => this.opts.onReplayChange() },
+      {
+        items,
+        paintBase: null,
+        onEnd: () => {
+          this.lines.check();
+          this.opts.onReplayChange();
+        },
+      },
       this.cache.width,
       this.scale,
     );
@@ -114,18 +136,35 @@ export class CanvasView {
     this.replayer.stop();
   }
 
+  /** A piece of another person's line has arrived. */
+  playLine(m: LineMessage): void {
+    // Mine, or already on the drawing as a saved line: nothing to play.
+    if (this.mine.has(m.id) || (!this.lines.has(m.id) && this.doc.strokes.some((s) => s.group === m.id))) return;
+    this.lines.receive(m);
+  }
+
+  /** A line was taken back, whether or not any of it was saved. */
+  dropLine(group: string): void {
+    this.lines.drop(group);
+  }
+
+  clearLines(): void {
+    this.lines.clear();
+  }
+
   private resize(): void {
     const rect = this.host.getBoundingClientRect();
     if (rect.width === 0) return;
     const px = Math.round(rect.width * (window.devicePixelRatio || 1));
     if (this.cache.width === px && this.cache.height === px) return;
-    for (const c of [this.cache, this.live, this.baked]) {
+    for (const c of [this.cache, this.live]) {
       c.width = px;
       c.height = px;
     }
-    this.bakedTo = 0;
+    this.bake.reset();
     this.scale = px / CANVAS_UNITS;
     this.redrawAll();
+    this.lines.resize(px, this.scale);
     this.replayer.resize(px, this.scale);
     this.scheduleLive();
   }
@@ -159,6 +198,7 @@ export class CanvasView {
     if (c.type === 'add') drawStroke(this.cacheCtx, c.stroke, this.scale);
     else if (c.type === 'merge' && !c.removed.length) this.merged(c.added, c.flipped);
     else this.redrawAll();
+    if (c.type !== 'add') this.lines.check();
   }
 
   /**
@@ -166,10 +206,11 @@ export class CanvasView {
    * overlap, so the picture is drawn again only when two lines that overlap swapped places or a
    * new line landed under one it overlaps. Otherwise the picture is already right, or the new
    * lines can be painted straight on, and it comes out the same as a fresh load of the same lines.
-   * Only the cache is touched, never the line in progress.
+   * Only the cache is touched, never the line in progress. A line still being played stays off it.
    */
   private merged(added: Stroke[], flipped: Array<[Stroke, Stroke]>): void {
-    let again = flipped.some(([a, b]) => this.touch(a, b));
+    added = added.filter((s) => !this.lines.has(s.group));
+    let again = flipped.some(([a, b]) => !this.lines.has(a.group) && !this.lines.has(b.group) && this.touch(a, b));
     if (!again && added.length) {
       const fresh = new Set(added);
       const list = this.doc.strokes;
@@ -178,7 +219,7 @@ export class CanvasView {
       for (let i = list.length - 1; i >= 0 && !again; i--) {
         const s = list[i];
         if (fresh.has(s)) again = above.some((o) => this.touch(s, o));
-        else above.push(s);
+        else if (!this.lines.has(s.group)) above.push(s);
       }
     }
     if (again) this.redrawAll();
@@ -189,22 +230,12 @@ export class CanvasView {
     const ctx = this.cacheCtx;
     ctx.fillStyle = PAPER;
     ctx.fillRect(0, 0, this.cache.width, this.cache.height);
-    for (const s of this.doc.strokes) drawStroke(ctx, s, this.scale);
+    for (const s of this.doc.strokes) if (!this.lines.has(s.group)) drawStroke(ctx, s, this.scale);
   }
 
-  /** The unbaked end of the stroke in progress, with the newest point where the finger is, unsmoothed. */
-  private liveTail(): Stroke {
-    const s = this.current!;
-    while (s.points.length / 3 - 1 - this.bakedTo >= 2 * LIVE_CHUNK) {
-      const chunk = s.points.slice(this.bakedTo * 3, (this.bakedTo + LIVE_CHUNK + 1) * 3);
-      drawStroke(this.bakedCtx, { ...s, points: chunk }, this.scale);
-      this.bakedTo += LIVE_CHUNK;
-    }
-    return { ...s, points: this.withRawEnd(s, this.bakedTo) };
-  }
-
-  private withRawEnd(s: Stroke, from = 0): number[] {
-    const points = s.points.slice(from * 3);
+  /** The stroke's points with the newest one where the finger is, unsmoothed. */
+  private withRawEnd(s: Stroke): number[] {
+    const points = s.points.slice();
     const n = points.length;
     points[n - 3] = this.rawLast[0];
     points[n - 2] = this.rawLast[1];
@@ -217,9 +248,8 @@ export class CanvasView {
       this.frame = 0;
       this.liveCtx.clearRect(0, 0, this.live.width, this.live.height);
       if (this.current) {
-        const tail = this.liveTail();
-        if (this.bakedTo > 0) this.liveCtx.drawImage(this.baked, 0, 0);
-        drawStroke(this.liveCtx, tail, this.scale);
+        const s = this.current;
+        this.bake.paint(this.liveCtx, s, s.points.length / 3 - 1, [...this.rawLast, 0], this.scale);
       }
     });
   }
@@ -241,13 +271,19 @@ export class CanvasView {
     const x = clampUnit(((e.clientX - r.left) / r.width) * CANVAS_UNITS);
     const y = clampUnit(((e.clientY - r.top) / r.height) * CANVAS_UNITS);
     const pts = this.current!.points;
-    if (pts.length === 0) this.lastTime = e.timeStamp;
+    if (pts.length === 0) {
+      this.lastTime = this.startTime = e.timeStamp;
+      this.liveTime = 0;
+    }
     const dt = Math.min(settings.maxDtMs, Math.max(0, Math.round(e.timeStamp - this.lastTime)));
     // Advance by the rounded value, so rounding errors do not add up over a long stroke.
     this.lastTime += dt;
     this.rawLast = [x, y];
     const [sx, sy] = this.smoother.next(x, y);
     pts.push(sx, sy, dt);
+    // Not capped like the stored time, so a long pause stays as long on the other phone.
+    this.liveTime = Math.max(this.liveTime, Math.round(e.timeStamp - this.startTime));
+    this.opts.line.point(sx, sy, this.liveTime);
   }
 
   private bindInput(): void {
@@ -263,9 +299,10 @@ export class CanvasView {
       const colour = pen.kind === 'eraser' ? PAPER : pen.colour;
       const id = newId();
       this.smoother = new Smoother();
-      this.bakedTo = 0;
-      this.bakedCtx.clearRect(0, 0, this.baked.width, this.baked.height);
+      this.bake.reset();
       this.current = { id, group: id, part: 0, kind: pen.kind, colour, width: pen.width, points: [] };
+      this.mine.add(id);
+      this.opts.line.start(this.current);
       this.addPoint(e);
       if (pen.kind === 'eraser') {
         this.moveRing(e);
@@ -304,6 +341,7 @@ export class CanvasView {
     this.activePointer = null;
     this.ring.hidden = true;
     this.liveCtx.clearRect(0, 0, this.live.width, this.live.height);
+    this.opts.line.abort();
     this.opts.onDrawingChange();
   }
 
@@ -315,13 +353,14 @@ export class CanvasView {
     if (s) {
       const full = this.withRawEnd(s);
       const parts = split(simplify(full), settings.splitPoints);
+      // Sent before the save, which is what the other phones wait for.
+      this.opts.line.end(...this.rawLast, parts.length);
       this.opts.onFinish(s.group, full.length / 3);
       parts.forEach((points, part) => {
         this.doc.add({ ...s, id: part === 0 ? s.id : newId(), part, points });
       });
     }
-    this.bakedTo = 0;
-    this.bakedCtx.clearRect(0, 0, this.baked.width, this.baked.height);
+    this.bake.reset();
     this.opts.onDrawingChange();
     // Clear the live layer in the same frame the cache gains the stroke, so nothing flickers.
     this.liveCtx.clearRect(0, 0, this.live.width, this.live.height);

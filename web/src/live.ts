@@ -5,6 +5,8 @@ import { settings } from './settings';
 export interface LiveEvents {
   /** The payload of a `changed` message from the database. Unchecked: it came over the network. */
   announce(message: unknown): void;
+  /** The payload of a `line` message from another phone. Unchecked too. */
+  line(message: unknown): void;
   /** The channel was joined. `again` is false the first time and true after a reconnect. */
   joined(again: boolean): void;
   /** The keys of everyone on the channel, this person included. Empty when the channel was lost. */
@@ -22,9 +24,9 @@ const STABLE = 10;
 const leaving = new Map<string, Promise<unknown>>();
 
 /**
- * One drawing's private channel: the database's `changed` messages, and who else is here. It
- * never shows an error, because everything it brings is also found by the follower's regular
- * check. The library already rejoins after a lost connection or a refused join (after 1, 2 and 5
+ * One drawing's private channel: the database's `changed` messages, the lines being drawn, and who
+ * else is here. It never shows an error, because a line being drawn is only a preview and all else
+ * it brings is also found by the follower's regular check. The library already rejoins after a lost connection or a refused join (after 1, 2 and 5
  * seconds, then every 10), and it never rejoins a channel the server closed. So after a few failed
  * joins in a row, or a close, the channel is dropped and a new one is joined after a growing wait.
  */
@@ -55,6 +57,22 @@ export class Live {
     this.release();
   }
 
+  /** True when a message would go out on the socket now. */
+  get canSend(): boolean {
+    return this.channel?.state === 'joined' && db().realtime.isConnected();
+  }
+
+  /** Sends a piece of the line being drawn, or does nothing. */
+  sendLine(message: object): void {
+    // Only over the socket: with no socket, send() would quietly post over HTTP instead.
+    if (!this.canSend) return;
+    try {
+      void this.channel!.send({ type: 'broadcast', event: 'line', payload: message }).catch(() => {});
+    } catch {
+      // A preview that could not be sent is not missed: the saved line follows.
+    }
+  }
+
   /** The network is back: join now instead of waiting out the rest of a long wait. */
   private nudge = (): void => {
     if (this.stopped || this.channel) return;
@@ -76,6 +94,7 @@ export class Live {
     try {
       const ch = db().channel(this.topic, { config: { private: true, presence: { key: this.me, enabled: true } } });
       ch.on('broadcast', { event: 'changed' }, (m) => this.events.announce(m.payload));
+      ch.on('broadcast', { event: 'line' }, (m) => this.channel === ch && this.events.line(m.payload));
       ch.on('presence', { event: 'sync' }, () => this.channel === ch && this.events.present(Object.keys(ch.presenceState())));
       this.channel = ch;
       ch.subscribe((status) => this.said(ch, status));
