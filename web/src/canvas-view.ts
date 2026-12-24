@@ -40,6 +40,9 @@ interface Box {
   half: number;
 }
 
+/** How long a line that had no place takes to fade away. */
+const FADE_MS = 400;
+
 // Anti-aliasing paints a pixel or two beyond the line itself.
 const FRINGE_PX = 3;
 
@@ -332,6 +335,32 @@ export class CanvasView {
     for (const t of ['touchstart', 'touchmove']) {
       el.addEventListener(t, (e) => e.preventDefault(), { passive: false });
     }
+  }
+
+  /**
+   * Takes lines away that had no place: these finished ones and the one under the finger. They
+   * fade from a layer of their own, unless less motion is asked for. The finger does nothing more
+   * until it lifts. An eraser is painted white there, so what it rubbed out comes back gradually.
+   */
+  refuseLines(groups: string[]): void {
+    const gone = this.doc.strokes.filter((s) => groups.includes(s.group));
+    if (this.current) gone.push({ ...this.current, points: this.withRawEnd(this.current) });
+    if (!gone.length) return;
+    this.stopReplay();
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) this.fade(gone);
+    this.abort();
+    for (const g of groups) this.doc.removeGroup(g);
+  }
+
+  private fade(strokes: Stroke[]): void {
+    const c = document.createElement('canvas');
+    c.width = c.height = this.cache.width;
+    c.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+    c.setAttribute('aria-hidden', 'true');
+    c.dataset.testid = 'fading-lines';
+    for (const s of strokes) drawStroke(c.getContext('2d')!, s, this.scale);
+    this.host.appendChild(c);
+    c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE_MS, fill: 'forwards' }).onfinish = () => c.remove();
   }
 
   /** Throws away the line in progress without adding it, for when the drawing is closed under the finger. */

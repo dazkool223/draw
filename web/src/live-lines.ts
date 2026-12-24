@@ -157,7 +157,9 @@ export class LiveLines {
       if (!stale) return null;
       this.lines.delete(stale[0]);
     }
-    const start = now + settings.smoothingDelayMs;
+    // A phone that sends less often than usual is played further behind, so its line does not stop and start.
+    const slower = Math.max(0, (m.every ?? 0) - 1000 / settings.updatesPerSecond);
+    const start = now + settings.smoothingDelayMs + slower;
     const from = m.points[2];
     const line: Line = {
       stroke: { id: m.id, group: m.id, part: 0, kind: m.kind, colour: m.colour, width: m.width, points: [] },

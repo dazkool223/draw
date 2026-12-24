@@ -33,6 +33,14 @@ export const settings = {
   behindMs: 2000,
   /** The shortest wait before the live channel is joined again; later waits are multiples of it. */
   liveRetryMs: 1000,
+  /** How many people may draw at once. The database enforces it; here it is only for the message. */
+  peopleAtOnce: 2,
+  /** A place to draw is freed after this long without drawing. */
+  placeIdleMs: 30000,
+  /** A line waits this long to hear whether there is a place, and is then kept. */
+  placeWaitMs: 3000,
+  /** A slowed phone doubles its rate again after each such stretch without being cut off. */
+  slowStepMs: 60000,
 };
 
 // ?name=value overrides any of the above, so tests can force a split or a short replay.
@@ -54,6 +62,8 @@ const RANGES = {
   updates_per_second: [1, 30],
   smoothing_delay_ms: [0, 500],
   abandoned_line_seconds: [3, 60],
+  people_drawing_at_once: [1, 5],
+  place_idle_seconds: [10, 300],
 } as const;
 type Row = Partial<Record<keyof typeof RANGES, number>>;
 
@@ -76,6 +86,8 @@ function apply(row: Row): void {
   if (row.updates_per_second !== undefined && !fromUrl.has('updatesPerSecond')) settings.updatesPerSecond = row.updates_per_second;
   if (row.smoothing_delay_ms !== undefined && !fromUrl.has('smoothingDelayMs')) settings.smoothingDelayMs = row.smoothing_delay_ms;
   if (row.abandoned_line_seconds !== undefined && !fromUrl.has('abandonedMs')) settings.abandonedMs = row.abandoned_line_seconds * 1000;
+  if (row.people_drawing_at_once !== undefined && !fromUrl.has('peopleAtOnce')) settings.peopleAtOnce = row.people_drawing_at_once;
+  if (row.place_idle_seconds !== undefined && !fromUrl.has('placeIdleMs')) settings.placeIdleMs = row.place_idle_seconds * 1000;
 }
 
 /** Uses the last row read, or the built-in values when there is none. */

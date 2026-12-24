@@ -128,6 +128,8 @@ export class FakeSupabase {
   approveNewPeople = false;
   private tick = 0;
   strokes: StrokeRow[] = [];
+  /** The places to draw that are held, as draw_places; `drawnAt` is Date.now() of the last renewal. */
+  places: Array<{ canvas_id: string; user_id: string; drawnAt: number }> = [];
   settings: Record<string, unknown> = {
     id: true,
     updates_per_second: 10,
@@ -167,6 +169,8 @@ export class FakeSupabase {
   /** The next this many announcements are lost. */
   private dropNext = 0;
   private cut = new Set<string>();
+  /** Questions about places wait here until `answerPlaces`; null when they go straight through. */
+  private placeGate: { open: Promise<void>; release: () => void } | null = null;
   /** Every `line` message a phone sent. */
   lines: SentLine[] = [];
   /** Returning true loses a `line` message on its way. */
@@ -289,7 +293,40 @@ export class FakeSupabase {
       created_at: new Date().toISOString(),
     };
     this.strokes.push(row);
+    // The trigger: a saved line renews its author's place if it is still held, and never makes one.
+    const place = this.placesHeld(canvas).find((p) => p.user_id === author);
+    if (place) place.drawnAt = Date.now();
     return row;
+  }
+
+  /** The places of a drawing that have not run out. Those of removed members are gone with the membership. */
+  private placesHeld(canvas: string) {
+    const idle = Number(this.settings.place_idle_seconds) * 1000;
+    return this.places.filter((p) => p.canvas_id === canvas && Date.now() - p.drawnAt <= idle && this.member(canvas, p.user_id));
+  }
+
+  /** The nicknames of the people holding a place. */
+  holders(canvas: string): string[] {
+    return this.placesHeld(canvas)
+      .map((p) => this.profiles.get(p.user_id)!.nickname)
+      .sort();
+  }
+
+  /** Keeps every draw_take_place from reaching the server until `answerPlaces`. */
+  holdPlaces(): void {
+    let release = () => {};
+    const open = new Promise<void>((resolve) => (release = resolve));
+    this.placeGate ??= { open, release };
+  }
+
+  answerPlaces(): void {
+    this.placeGate?.release();
+    this.placeGate = null;
+  }
+
+  /** Makes every place older, as time passing without a renewal would. */
+  agePlaces(ms: number): void {
+    for (const p of this.places) p.drawnAt -= ms;
   }
 
   /** Makes every access token handed out so far run out, as an hour passing would. */
@@ -332,6 +369,15 @@ export class FakeSupabase {
   closeChannels(canvas?: string): void {
     for (const s of this.sockets)
       for (const [topic, t] of [...s.topics]) if (!canvas || t.canvas === canvas) this.closeTopic(s, topic);
+  }
+
+  /** What the service does to a phone that sends too many messages: says why, then closes its channels. */
+  cutForMessages(user: string, message = 'Too many messages per second'): void {
+    for (const s of this.sockets.filter((x) => x.user === user))
+      for (const [topic, t] of [...s.topics]) {
+        this.push(s, t.joinRef, null, topic, 'system', { extension: 'system', status: 'error', message, channel: topic.slice(9) });
+        this.closeTopic(s, topic);
+      }
   }
 
   /** The people who have this drawing's channel joined, by key. */
@@ -577,6 +623,7 @@ export class FakeSupabase {
     if (fault?.kind === 'abort') return lose();
     if (fault?.kind === 'status') return send({ status: fault.status, body: fault.body ?? (fault.status === 540 ? 'Project paused' : { message: 'fault' }) });
     if (fault?.kind === 'delay') await sleep(fault.ms);
+    if (req.path === 'rpc/draw_take_place') await this.placeGate?.open;
 
     const reply = who.expired && req.path !== 'auth/token' && req.path !== 'auth/signup'
       ? { status: 401, body: { code: 'PGRST301', message: 'JWT expired' } }
@@ -706,7 +753,7 @@ export class FakeSupabase {
     };
   }
 
-  // ---------------------------------------------------------------- the four functions
+  // ---------------------------------------------------------------- the database functions
 
   private call(name: string, a: any, user: string | null): Reply {
     if (!user) return fail(401, 'not_signed_in');
@@ -725,6 +772,11 @@ export class FakeSupabase {
         return this.newInvite(a, user);
       case 'draw_join':
         return this.joinWith(a, user);
+      case 'draw_take_place':
+        return this.takePlace(a, user);
+      case 'draw_leave_place':
+        this.places = this.places.filter((p) => !(p.canvas_id === a.canvas && p.user_id === user));
+        return { status: 204 };
       default:
         return { status: 404, body: { message: `no function ${name}` } };
     }
@@ -810,6 +862,21 @@ export class FakeSupabase {
     if (this.members.filter((m) => m.canvas_id === canvas).length >= Number(this.settings.members_per_drawing)) return answer('full');
     this.join(canvas, me);
     return answer('ok', canvas);
+  }
+
+  private takePlace(a: any, me: string): Reply {
+    if (!this.member(a.canvas, me)) return fail(404, 'not_found');
+    const held = this.placesHeld(a.canvas);
+    this.places = [...this.places.filter((p) => p.canvas_id !== a.canvas), ...held];
+    const answer = (yes: boolean): Reply => ({ status: 200, body: yes });
+    const mine = held.find((p) => p.user_id === me);
+    if (mine) {
+      mine.drawnAt = Date.now();
+      return answer(true);
+    }
+    if (held.length >= Number(this.settings.people_drawing_at_once)) return answer(false);
+    this.places.push({ canvas_id: a.canvas, user_id: me, drawnAt: Date.now() });
+    return answer(true);
   }
 
   private validStroke(kind: unknown, colour: unknown, width: unknown, points: unknown): boolean {

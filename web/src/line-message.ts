@@ -1,6 +1,8 @@
 import { CANVAS_UNITS, type Stroke } from './document';
 import { COLOURS, ERASER_SIZES, PEN_SIZES } from './toolbar';
 
+/** The shortest and longest time between messages: 30 and 1 a second. */
+export const EVERY_MS = [33, 1000] as const;
 /** The most points one message carries. */
 export const MESSAGE_POINTS = 500;
 /** The latest moment in a line that a point may carry: a day. */
@@ -17,6 +19,8 @@ export interface LineMessage {
   n: number;
   /** Flat triples: x, y, ms since the line began. */
   points: number[];
+  /** The ms between this phone's messages, which grows when it is slowed. Older pages leave it out. */
+  every?: number;
   /** Only on the last message: where the finger left, and how many strokes the line was saved as. */
   end?: { x: number; y: number; parts: number };
 }
@@ -36,15 +40,16 @@ const offered = (kind: unknown, colour: unknown, width: unknown): boolean =>
  */
 export function readLine(raw: unknown): LineMessage | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
-  const { id, kind, colour, width, n, points, end } = raw as Record<string, unknown>;
+  const { id, kind, colour, width, n, points, every, end } = raw as Record<string, unknown>;
   if (typeof id !== 'string' || !UUID.test(id) || !offered(kind, colour, width) || !whole(n, 0, Number.MAX_SAFE_INTEGER)) return null;
+  if (every !== undefined && !whole(every, ...EVERY_MS)) return null;
   if (!Array.isArray(points) || points.length % 3 !== 0 || points.length > MESSAGE_POINTS * 3) return null;
   let last = 0;
   for (let i = 0; i < points.length; i += 3) {
     if (!whole(points[i], 0, CANVAS_UNITS) || !whole(points[i + 1], 0, CANVAS_UNITS) || !whole(points[i + 2], last, MAX_LINE_MS)) return null;
     last = points[i + 2];
   }
-  const line = { id: id.toLowerCase(), kind: kind as Stroke['kind'], colour: colour as string, width: width as number, n, points: points as number[] };
+  const line = { id: id.toLowerCase(), kind: kind as Stroke['kind'], colour: colour as string, width: width as number, n, points: points as number[], ...(every !== undefined && { every: every as number }) };
   if (end === undefined) return points.length ? line : null;
   if (typeof end !== 'object' || end === null) return null;
   const { x, y, parts } = end as Record<string, unknown>;

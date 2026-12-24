@@ -11,6 +11,17 @@ export interface LiveEvents {
   joined(again: boolean): void;
   /** The keys of everyone on the channel, this person included. Empty when the channel was lost. */
   present(keys: string[]): void;
+  /** The server is closing the channel because this phone sent too many messages. */
+  cut(): void;
+}
+
+/**
+ * The server says why it closes a channel only in words. The presence limit reads "Too many
+ * presence messages per second" and is not this one.
+ */
+function tooMany(m: unknown): boolean {
+  const { status, message } = (m ?? {}) as { status?: unknown; message?: unknown };
+  return status === 'error' && typeof message === 'string' && /too many messages per second|tenant_events/i.test(message);
 }
 
 /** Waits before joining again, in units of `liveRetryMs`: a first quick try, then calmer ones. */
@@ -96,6 +107,7 @@ export class Live {
       ch.on('broadcast', { event: 'changed' }, (m) => this.events.announce(m.payload));
       ch.on('broadcast', { event: 'line' }, (m) => this.channel === ch && this.events.line(m.payload));
       ch.on('presence', { event: 'sync' }, () => this.channel === ch && this.events.present(Object.keys(ch.presenceState())));
+      ch.on('system', {}, (m) => this.channel === ch && tooMany(m) && this.events.cut());
       this.channel = ch;
       ch.subscribe((status) => this.said(ch, status));
     } catch {

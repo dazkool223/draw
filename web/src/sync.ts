@@ -92,7 +92,7 @@ export async function loadDrawing(canvas: string, me: string, signal: AbortSigna
   }
 }
 
-type Item = { kind: 'save'; stroke: Stroke; sent: boolean; tries: number } | { kind: 'undo'; group: string };
+type Item = { kind: 'save'; stroke: Stroke; sent: boolean; tries: number; held: boolean } | { kind: 'undo'; group: string };
 const groupOf = (i: Item) => (i.kind === 'save' ? i.stroke.group : i.group);
 
 export type Problem = 'unreachable' | 'rate' | 'signed-out';
@@ -105,8 +105,9 @@ export interface SyncEvents {
   /**
    * The server confirmed a part, with the place and revision it holds for it. `first` is true when
    * it was the very first request for this part, so the numbers are those of this save and no other.
+   * `sentAt` is when the request that was answered went out, by performance.now().
    */
-  onSaved?(stroke: Stroke, position: number, revision: number, first: boolean): void;
+  onSaved?(stroke: Stroke, position: number, revision: number, first: boolean, sentAt: number): void;
   /** The server answered an undo with the drawing's revision, which may be another person's change. */
   onUndone?(group: string, revision: number): void;
 }
@@ -150,10 +151,29 @@ export class Sync {
     return this.gone.has(group);
   }
 
-  save(stroke: Stroke): void {
-    this.queue.push({ kind: 'save', stroke, sent: false, tries: 0 });
+  /** With `held`, the line waits in the queue, and nothing after it goes, until release or refuseHeld. */
+  save(stroke: Stroke, held = false): void {
+    this.queue.push({ kind: 'save', stroke, sent: false, tries: 0, held });
     this.changed();
     void this.pump();
+  }
+
+  /** Lets held lines go. */
+  release(): void {
+    for (const i of this.queue) if (i.kind === 'save') i.held = false;
+    void this.pump();
+  }
+
+  /** Throws held lines away, which the server has never heard of, and says which they were. */
+  refuseHeld(): string[] {
+    const held = (i: Item) => i.kind === 'save' && i.held;
+    const groups = [...new Set(this.queue.filter(held).map(groupOf))];
+    if (!groups.length) return groups;
+    for (const g of groups) this.gone.add(g);
+    this.queue = this.queue.filter((i) => !held(i));
+    this.changed();
+    void this.pump();
+    return groups;
   }
 
   /** Takes a line back. Parts not sent leave the queue; if the server may have any part, it is told. */
@@ -196,8 +216,10 @@ export class Sync {
     try {
       while (this.queue.length && this.problem !== 'signed-out') {
         const item = this.queue[0];
+        if (item.kind === 'save' && item.held) break;
         let reply: unknown;
         let first = false;
+        const sentAt = performance.now();
         if (item.kind === 'save') {
           item.sent = true;
           first = item.tries++ === 0;
@@ -222,7 +244,7 @@ export class Sync {
         this.refreshed = false;
         this.problem = null;
         this.changed();
-        this.answered(item, reply, first);
+        this.answered(item, reply, first, sentAt);
       }
     } finally {
       this.running = false;
@@ -230,14 +252,14 @@ export class Sync {
   }
 
   /** Passes on what the server said about a confirmed item, if it said it in the expected form. */
-  private answered(item: Item, reply: unknown, first: boolean): void {
+  private answered(item: Item, reply: unknown, first: boolean, sentAt: number): void {
     if (item.kind === 'undo') {
       if (typeof reply === 'number' && Number.isSafeInteger(reply)) this.events.onUndone?.(item.group, reply);
       return;
     }
     const r = (Array.isArray(reply) ? reply[0] : null) as { saved_position?: unknown; saved_revision?: unknown } | null;
     if (Number.isSafeInteger(r?.saved_position) && Number.isSafeInteger(r?.saved_revision)) {
-      this.events.onSaved?.(item.stroke, r!.saved_position as number, r!.saved_revision as number, first);
+      this.events.onSaved?.(item.stroke, r!.saved_position as number, r!.saved_revision as number, first, sentAt);
     }
   }
 

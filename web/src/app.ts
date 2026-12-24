@@ -6,6 +6,8 @@ import { newId } from './ids';
 import { readLine } from './line-message';
 import { LineSender } from './line-sender';
 import { Live } from './live';
+import { Pace } from './pace';
+import { Place, type Answer } from './place';
 import { Here, hereText } from './presence';
 import { authed, db, isNetworkProblem, rpc, say, ServerError, unwrap } from './server';
 import { applyCachedSettings, applyServerSettings, settings } from './settings';
@@ -25,6 +27,16 @@ const PROBLEMS: Record<Problem, ServerError> = {
   rate: new ServerError('rate', ''),
   'signed-out': new ServerError('unauthorized', ''),
 };
+
+const NUMBERS = ['One', 'Two', 'Three', 'Four', 'Five'];
+
+/** Why a line was taken away. */
+function noPlaceText(): string {
+  const n = settings.peopleAtOnce;
+  const who = n === 1 ? 'One person is' : `${NUMBERS[n - 1]} people are`;
+  const whom = n === 1 ? 'they stop' : 'one of them stops';
+  return `${who} drawing right now. You can draw when ${whom} for ${Math.round(settings.placeIdleMs / 1000)} seconds.`;
+}
 
 /** A sign-in call that failed, in the same terms as any other request. */
 function authFailure(e: AuthError): ServerError {
@@ -56,6 +68,12 @@ class App {
   private follower: Follower | null = null;
   private live: Live | null = null;
   private here: Here | null = null;
+  private place: Place | null = null;
+  private sender: LineSender | null = null;
+  /** Lines started now wait to hear whether there is a place: nothing of them is sent or saved yet. */
+  private waiting = false;
+  /** How fast lines are sent. It outlasts the drawing, as the server's limit does. */
+  private pace = new Pace();
   private opening: AbortController | null = null;
   private visit = 0;
   private cameFromList = false;
@@ -71,8 +89,11 @@ class App {
 
   start(): void {
     applyCachedSettings();
-    this.editor.hooks.onStroke = (s) => this.shown?.save(s);
-    this.editor.hooks.onUndo = (g) => this.shown?.undo(g);
+    this.editor.hooks.onStroke = (s) => this.shown?.save(s, this.waiting);
+    this.editor.hooks.onUndo = (g) => {
+      this.sender?.drop(g);
+      this.shown?.undo(g);
+    };
     byId('back').addEventListener('click', () => this.back());
     byId('people-btn').addEventListener('click', (e) => {
       const s = this.shown;
@@ -289,7 +310,11 @@ class App {
       sync = new Sync(id, name, {
         onChange: () => this.saving(),
         onRefused: (group, code) => this.refused(sync!, group, code),
-        onSaved: (stroke, position, revision, first) => this.shown === sync && this.follower?.saved(stroke, position, revision, first),
+        onSaved: (stroke, position, revision, first, sentAt) => {
+          if (this.shown !== sync) return;
+          this.place?.saved(sentAt);
+          this.follower?.saved(stroke, position, revision, first);
+        },
         onUndone: (_group, revision) => this.shown === sync && this.follower?.undone(revision),
       });
       this.syncs.set(id, sync);
@@ -395,15 +420,55 @@ class App {
         }
       },
       present: (keys) => here.setKeys(keys),
+      cut: () => this.pace.cut(),
     });
     this.follower = follower;
     this.here = here;
     this.live = live;
-    this.editor.hooks.line = new LineSender(
+    const sender = new LineSender(
       (message) => live.sendLine(message),
       () => live.canSend && here.others.length > 0,
+      () => this.pace.rate,
     );
+    const place = new Place(id, (answer) => this.answered(answer));
+    this.sender = sender;
+    this.place = place;
+    this.editor.hooks.line = {
+      start: (line) => {
+        // Asked for every line, also while waiting, so the wait is for the request now on its way.
+        if (place.claim()) this.waiting = true;
+        if (this.waiting) sender.hold();
+        sender.start(line);
+      },
+      point: (x, y, t) => {
+        place.keep();
+        sender.point(x, y, t);
+      },
+      end: (x, y, parts) => sender.end(x, y, parts),
+      abort: () => sender.abort(),
+    };
     live.start();
+  }
+
+  /** The server has said whether there is a place, or has not said in time. */
+  private answered(answer: Answer): void {
+    const waited = this.waiting;
+    this.waiting = false;
+    if (answer !== 'no') {
+      if (!waited) return;
+      // The messages first, so the others start playing before the saved line reaches them.
+      this.sender?.release();
+      this.shown?.release();
+      return;
+    }
+    const groups = this.shown?.refuseHeld() ?? [];
+    // A place lost between two lines takes nothing away.
+    if (!groups.length && !this.editor.view.drawing) return void this.sender?.release();
+    this.sender?.discard();
+    for (const g of groups) this.editor.undoStack.remove(g);
+    this.editor.view.refuseLines(groups);
+    this.editor.refresh();
+    this.say(noPlaceText());
   }
 
   /** Rows the database sent: lines to show and lines taken back. Lines this person took back here stay off. */
@@ -432,6 +497,11 @@ class App {
 
   /** Stops showing the drawing. A line being drawn is dropped, so it can never land in the next drawing. */
   private leave(): void {
+    // Nothing drawn is lost by leaving: lines still waiting for a place are saved.
+    this.shown?.release();
+    this.place?.leave();
+    this.place = this.sender = null;
+    this.waiting = false;
     this.shown = null;
     this.follower?.stop();
     this.live?.stop();
