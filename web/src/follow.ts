@@ -1,4 +1,5 @@
 import type { Stroke } from './document';
+import { lastPosition } from './missed';
 import { authed, db, ServerError, unwrap } from './server';
 import { settings } from './settings';
 import { PAGE, STROKE_COLUMNS, type Loaded, type Row } from './sync';
@@ -17,6 +18,10 @@ export interface FollowHost {
   drop(stroke: Stroke): void;
   /** The drawing was cleared while it was open. */
   cleared(): void;
+  /** More of the drawing's order is on the canvas: `position` has risen. */
+  advanced(): void;
+  /** Everything saved up to `asked`, by Date.now(), is on the canvas. */
+  current(asked: number): void;
   /** Replaces the drawing with what was read, keeping what is not saved and what was confirmed meanwhile. */
   adopt(loaded: Loaded, confirmed: Stroke[]): void;
 }
@@ -36,6 +41,8 @@ const AWAY_MS = 6 * 24 * 60 * 60 * 1000;
 export class Follower {
   /** Every change up to this number is on the canvas. */
   revision: number;
+  /** Every stroke up to this place in the order is on the canvas, or has been taken back. */
+  position: number;
   /** The newest revision we were told about. */
   private target: number;
   private ctl = new AbortController();
@@ -47,8 +54,9 @@ export class Follower {
   private timer = 0;
 
   /** `upToDate` is Date.now() when the drawing's read was asked for. */
-  constructor(private canvas: string, revision: number, private upToDate: number, private host: FollowHost) {
+  constructor(private canvas: string, revision: number, position: number, private upToDate: number, private host: FollowHost) {
     this.revision = revision;
+    this.position = position;
     this.target = revision;
     this.timer = window.setInterval(() => !document.hidden && this.check(), settings.followMs);
     document.addEventListener('visibilitychange', this.visible);
@@ -100,8 +108,17 @@ export class Follower {
       this.recent.push(stroke);
       return;
     }
-    if (first && revision === this.revision + 1) this.revision = revision;
-    else this.learn(revision);
+    // Only then: a save that is ahead may have a friend's line below it that is not fetched yet.
+    if (first && revision === this.revision + 1) {
+      this.revision = revision;
+      this.advance(position);
+    } else this.learn(revision);
+  }
+
+  private advance(position: number): void {
+    if (position <= this.position) return;
+    this.position = position;
+    this.host.advanced();
   }
 
   /**
@@ -188,6 +205,8 @@ export class Follower {
     this.revision = rows.reduce((top, r) => Math.max(top, r.revision), this.revision);
     // Anything we were told beyond what the rows showed waits for the next hint or check.
     if (this.target <= wanted) this.target = this.revision;
+    this.advance(lastPosition(rows));
+    this.host.current(asked);
   }
 
   /** Reads the revision in the database. Higher: fetch. Lower: our copy cannot be right, so read it all again. */
@@ -206,6 +225,7 @@ export class Follower {
     }
     if (n <= this.revision) {
       this.upToDate = asked;
+      this.host.current(asked);
       return;
     }
     this.target = Math.max(this.target, n);
@@ -227,6 +247,8 @@ export class Follower {
       this.revision = this.target = loaded.revision;
       // Whatever changed while we were reading shows up in the next comparison.
       this.checkWanted = true;
+      this.advance(lastPosition(loaded.strokes));
+      this.host.current(asked);
     } finally {
       this.recent = null;
     }

@@ -5,7 +5,8 @@ import { newId } from './ids';
 import type { LineMessage } from './line-message';
 import type { LineHooks } from './line-sender';
 import { LiveLines } from './live-lines';
-import { Replayer } from './replay';
+import { latest } from './missed';
+import { Replayer, type ReplayItem } from './replay';
 import { settings } from './settings';
 import { Smoother, simplify, split } from './shape';
 
@@ -23,6 +24,8 @@ export interface ViewOptions {
   onDrawingChange: () => void;
   /** Called when a replay starts or ends. */
   onReplayChange: () => void;
+  /** Called when the person draws, or uses a button that shows the whole drawing. */
+  onInterrupt: () => void;
   /** Told about the line under the finger as it grows. */
   line: LineHooks;
 }
@@ -45,6 +48,20 @@ const FADE_MS = 400;
 
 // Anti-aliasing paints a pixel or two beyond the line itself.
 const FRINGE_PX = 3;
+
+/** Parts of one line follow each other with no wait. */
+const itemsOf = (strokes: readonly Stroke[]): ReplayItem[] =>
+  strokes.map((stroke, i) => ({ stroke, gapBeforeMs: i > 0 && strokes[i - 1].group === stroke.group ? 0 : undefined }));
+
+/**
+ * The strokes, by id, of a replay or cover of missed strokes: those shown from the start, those
+ * played, and those that arrived since and go on top.
+ */
+interface Missed {
+  under: Set<string>;
+  played: Set<string>;
+  top: Set<string>;
+}
 
 /**
  * Two stacked canvases: finished strokes cached on one, only the stroke in progress redrawn on the
@@ -70,6 +87,10 @@ export class CanvasView {
   private lines: LiveLines;
   private frame = 0;
   private replayer: Replayer;
+  /** Set while missed strokes are covered or played; null for the replay the button starts. */
+  private missed: Missed | null = null;
+  /** While set, strokes that arrive stay off a replay, to be played after all. */
+  holding = false;
 
   private ring = document.createElement('div');
 
@@ -107,36 +128,95 @@ export class CanvasView {
     });
   }
 
+  /** True while strokes are being played. A cover alone does not count. */
   get replaying(): boolean {
-    return this.replayer.active;
+    return this.replayer.playing;
   }
 
   /** Replays every stroke on the canvas over blank paper. */
   startReplay(): void {
-    if (this.current || this.replayer.active) return;
-    const strokes = this.doc.strokes;
-    const items = strokes.map((stroke, i) => ({
-      stroke,
-      // Parts of one line follow each other with no wait.
-      gapBeforeMs: i > 0 && strokes[i - 1].group === stroke.group ? 0 : undefined,
-    }));
+    if (this.current || this.replaying) return;
+    this.stopReplay();
     this.replayer.start(
-      {
-        items,
-        paintBase: null,
-        onEnd: () => {
-          this.lines.check();
-          this.opts.onReplayChange();
-        },
-      },
+      { items: itemsOf(this.doc.strokes), paintBase: null, onEnd: () => this.replayEnded() },
       this.cache.width,
       this.scale,
     );
     this.opts.onReplayChange();
   }
 
+  /** Shows the drawing without these strokes, until they are played or everything is shown. */
+  coverMissed(strokes: Stroke[]): void {
+    this.showMissed(strokes, false);
+  }
+
+  /** Plays strokes this person missed over the rest of the drawing, after any still to be played. */
+  playMissed(strokes: Stroke[]): void {
+    const ids = new Set([...(this.missed ? this.replayer.rest : []), ...strokes].map((s) => s.id));
+    this.showMissed(
+      this.doc.strokes.filter((s) => ids.has(s.id)),
+      true,
+    );
+  }
+
+  private showMissed(strokes: Stroke[], play: boolean): void {
+    this.stopReplay();
+    if (this.current) return;
+    this.resize();
+    // A line still held from being watched live would be seen on top of the replay as well.
+    const held = strokes.filter((s) => this.lines.has(s.group));
+    for (const s of held) this.lines.drop(s.group);
+    if (held.length) this.redrawAll();
+    const playing = play ? latest(strokes) : [];
+    const off = new Set((play ? playing : strokes).map((s) => s.id));
+    const missed: Missed = {
+      under: new Set(this.doc.strokes.filter((s) => !off.has(s.id)).map((s) => s.id)),
+      played: new Set(playing.map((s) => s.id)),
+      top: new Set(),
+    };
+    const paint = (ids: Set<string>) => (ctx: CanvasRenderingContext2D, scale: number) => {
+      for (const s of this.doc.strokes) if (ids.has(s.id) && !this.lines.has(s.group)) drawStroke(ctx, s, scale);
+    };
+    const opts = { paintBase: paint(missed.under), paintTop: paint(missed.top), onEnd: () => this.replayEnded() };
+    this.missed = missed;
+    if (play) this.replayer.start({ ...opts, items: itemsOf(playing) }, this.cache.width, this.scale);
+    else this.replayer.cover(opts, this.cache.width, this.scale);
+    this.opts.onReplayChange();
+  }
+
+  /** Brings a replay or cover of missed strokes up to date with the drawing. */
+  private updateMissed(m: Missed): void {
+    const have = new Set(this.doc.strokes.map((s) => s.id));
+    // A stroke being played was taken back.
+    if ([...m.played].some((id) => !have.has(id))) return this.stopReplay();
+    if (!this.holding) for (const id of have) if (!m.played.has(id) && !m.under.has(id)) m.top.add(id);
+    this.replayer.repaint();
+  }
+
+  private replayEnded(): void {
+    this.missed = null;
+    this.lines.check();
+    this.opts.onReplayChange();
+  }
+
   stopReplay(): void {
     this.replayer.stop();
+  }
+
+  /** Ends the replay the button started. One of missed strokes ends by itself if its strokes go. */
+  stopFullReplay(): void {
+    if (!this.missed) this.stopReplay();
+  }
+
+  /** The person wants the drawing as it is. */
+  interrupt(): void {
+    this.opts.onInterrupt();
+    this.stopReplay();
+  }
+
+  /** Takes complete lines being played off the top, leaving their saved strokes on the drawing. */
+  dropFinishedLines(): void {
+    if (this.lines.dropFinished()) this.redrawAll();
   }
 
   /** A piece of another person's line has arrived. */
@@ -202,6 +282,7 @@ export class CanvasView {
     else if (c.type === 'merge' && !c.removed.length) this.merged(c.added, c.flipped);
     else this.redrawAll();
     if (c.type !== 'add') this.lines.check();
+    if (this.missed) this.updateMissed(this.missed);
   }
 
   /**
@@ -295,7 +376,7 @@ export class CanvasView {
       e.preventDefault();
       if (this.activePointer !== null || e.button > 0) return;
       // Drawing ends a replay at once; the stroke itself is never lost.
-      this.stopReplay();
+      this.interrupt();
       this.activePointer = e.pointerId;
       el.setPointerCapture(e.pointerId);
       const pen = this.opts.getPen();

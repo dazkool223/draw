@@ -13,6 +13,8 @@ export interface EditorHooks {
   onUndo?: (group: string) => void;
   /** The line under the finger, as it grows. */
   line?: LineHooks;
+  /** The person drew, or used a button that shows the whole drawing. */
+  onInterrupt?: () => void;
 }
 
 export interface Editor {
@@ -48,6 +50,7 @@ export function mountEditor(): Editor {
     },
     onDrawingChange: () => refresh(),
     onReplayChange: () => refresh(),
+    onInterrupt: () => hooks.onInterrupt?.(),
     line: {
       start: (s) => hooks.line?.start(s),
       point: (x, y, t) => hooks.line?.point(x, y, t),
@@ -62,7 +65,7 @@ export function mountEditor(): Editor {
     () => {
       // Undoing in the middle of a stroke would be ambiguous, so it waits until the finger lifts.
       if (view.drawing) return;
-      view.stopReplay();
+      view.interrupt();
       const group = undoStack.pop();
       if (group) {
         doc.removeGroup(group);
@@ -70,7 +73,11 @@ export function mountEditor(): Editor {
       }
       refresh();
     },
-    () => (view.replaying ? view.stopReplay() : view.startReplay()),
+    () => {
+      const playing = view.replaying;
+      view.interrupt();
+      if (!playing) view.startReplay();
+    },
   );
   doc.onChange((c) => {
     // Only a line this person drew is an 'add'. Lines from the database arrive as a 'merge' and are never saved again.

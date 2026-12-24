@@ -363,7 +363,7 @@ test.describe('while a request is on its way', () => {
     // Without the messages of the line being drawn, so that it is the fetch that brings it.
     fake.dropLine = () => true;
     const { ann, bob, id, annId } = await pair(browser, info, { holdMs: 200 });
-    const stuck = fake.inject((r) => r.path === 'rpc/draw_save_stroke' && r.user === annId, { kind: 'delay', ms: 2000 });
+    const stuck = fake.inject((r) => r.path === 'rpc/draw_save_stroke' && r.user === annId, { kind: 'delay', ms: 6000 });
     await drag(ann, [0.2, 0.8], [0.8, 0.8]);
     await pick(bob, 'Red');
     await drag(bob, [0.2, 0.3], [0.8, 0.3]);

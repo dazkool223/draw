@@ -12,6 +12,8 @@ export interface ReplayOptions {
   items: ReplayItem[];
   /** Paints the picture the strokes are played over; null means blank paper. Called again after a resize. */
   paintBase: ((ctx: CanvasRenderingContext2D, scale: number) => void) | null;
+  /** Paints what stays above the strokes already played. */
+  paintTop?: (ctx: CanvasRenderingContext2D, scale: number) => void;
   onEnd: () => void;
 }
 
@@ -45,8 +47,18 @@ export class Replayer {
     }
   }
 
+  /** True while its canvases are over the drawing, playing or only covering. */
   get active(): boolean {
     return this.opts !== null;
+  }
+
+  get playing(): boolean {
+    return !!this.opts?.items.length;
+  }
+
+  /** The strokes not yet played to the end. */
+  get rest(): Stroke[] {
+    return this.opts?.items.slice(this.next).map((i) => i.stroke) ?? [];
   }
 
   start(opts: ReplayOptions, px: number, scale: number): void {
@@ -68,13 +80,24 @@ export class Replayer {
     this.total = at;
     // A long replay is sped up evenly, gaps included, to fit.
     this.speed = Math.max(1, this.total / settings.replayMaxTotalMs);
-    this.next = 0;
     this.t0 = -1;
+    this.show(px, scale);
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  /** Shows only the base picture, with nothing played, until stopped. */
+  cover(opts: Omit<ReplayOptions, 'items'>, px: number, scale: number): void {
+    this.stop();
+    this.opts = { ...opts, items: [] };
+    this.show(px, scale);
+  }
+
+  private show(px: number, scale: number): void {
+    this.next = 0;
     const before = this.before();
     this.host.insertBefore(this.base, before);
     this.host.insertBefore(this.live, before);
     this.resize(px, scale);
-    this.raf = requestAnimationFrame(this.frame);
   }
 
   /** Ends the replay at once. The real drawing underneath is already complete. */
@@ -92,10 +115,17 @@ export class Replayer {
     if (!this.opts) return;
     this.scale = scale;
     this.base.width = this.base.height = this.live.width = this.live.height = px;
+    this.repaint();
+  }
+
+  /** Paints the picture under the stroke being played again, after it changed. */
+  repaint(): void {
+    if (!this.opts) return;
     this.baseCtx.fillStyle = PAPER;
-    this.baseCtx.fillRect(0, 0, px, px);
-    this.opts.paintBase?.(this.baseCtx, scale);
-    for (let i = 0; i < this.next; i++) drawStroke(this.baseCtx, this.opts.items[i].stroke, scale);
+    this.baseCtx.fillRect(0, 0, this.base.width, this.base.height);
+    this.opts.paintBase?.(this.baseCtx, this.scale);
+    for (let i = 0; i < this.next; i++) drawStroke(this.baseCtx, this.opts.items[i].stroke, this.scale);
+    this.opts.paintTop?.(this.baseCtx, this.scale);
   }
 
   private frame = (now: number): void => {
@@ -105,6 +135,7 @@ export class Replayer {
     const nat = (now - this.t0) * this.speed;
     while (this.next < o.items.length && nat >= this.ends[this.next]) {
       drawStroke(this.baseCtx, o.items[this.next].stroke, this.scale);
+      o.paintTop?.(this.baseCtx, this.scale);
       this.next++;
     }
     this.liveCtx.clearRect(0, 0, this.live.width, this.live.height);

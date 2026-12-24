@@ -7,7 +7,7 @@ import { settings } from './settings';
 export const PAGE = 1000;
 
 /** The columns of a stroke row that the page reads. */
-export const STROKE_COLUMNS = 'id,group_id,part,kind,colour,width,points,position,revision,deleted,clear_revision';
+export const STROKE_COLUMNS = 'id,group_id,part,kind,colour,width,points,position,revision,deleted,clear_revision,author_id';
 
 /** A stroke row as the database sends it. Typed loosely: it is checked before use. */
 export interface Row {
@@ -23,12 +23,13 @@ export interface Row {
   deleted: boolean;
   /** The clear that hid this stroke, or null. */
   clear_revision: number | null;
+  author_id: string | null;
 }
 
 /** The stroke a row holds, or null when the row is not a usable saved stroke. */
 export function rowStroke(r: Row): Stroke | null {
   if (r.deleted || !Array.isArray(r.points) || r.points.length < 3 || !Number.isSafeInteger(r.position)) return null;
-  return { id: r.id, group: r.group_id, part: r.part, kind: r.kind, colour: r.colour, width: r.width, points: r.points, position: r.position };
+  return { id: r.id, group: r.group_id, part: r.part, kind: r.kind, colour: r.colour, width: r.width, points: r.points, position: r.position, author: r.author_id, revision: r.revision };
 }
 
 export interface Loaded {

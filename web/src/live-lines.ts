@@ -129,6 +129,14 @@ export class LiveLines {
     if (had) this.step();
   }
 
+  /** Takes off every line that is complete, without playing the rest of it. Says whether there was one. */
+  dropFinished(): boolean {
+    const done = [...this.lines].filter(([, l]) => l.ended || l.saved > 0);
+    for (const [id] of done) this.forget(id);
+    if (done.length) this.step();
+    return done.length > 0;
+  }
+
   clear(): void {
     this.lines.clear();
     this.over.clear();

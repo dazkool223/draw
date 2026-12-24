@@ -19,6 +19,9 @@ export interface Stroke {
    * never changed. Undefined while the stroke is not confirmed: it then sits above all the others.
    */
   position?: number;
+  /** Who drew it and when it last changed, on strokes read from the database. A stroke without them was drawn here. */
+  author?: string | null;
+  revision?: number;
 }
 
 /** What the database told the page: lines to add (or to give a position), places to give, ids to remove. */
@@ -97,9 +100,13 @@ export class Document {
         const copy = { ...row };
         byId.set(copy.id, copy);
         added.push(copy);
-      } else if (s.position === undefined) {
-        s.position = row.position;
-        placed.push(s);
+      } else {
+        // Cleared and restored since it was read: the later revision says so. One drawn here has none.
+        if (s.revision !== undefined) s.revision = row.revision;
+        if (s.position === undefined) {
+          s.position = row.position;
+          placed.push(s);
+        }
       }
     }
     if (!removed.length && !placed.length && !added.length) return;

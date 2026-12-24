@@ -10,6 +10,8 @@ export const settings = {
   simplifyMs: 50,
   replayMaxGapMs: 300,
   replayMaxTotalMs: 15000,
+  /** Coming back after longer than this replays the strokes that were missed. */
+  awayMs: 30000,
   /** How long a request may take before the server counts as not answering. */
   requestTimeoutMs: 15000,
   /** Waits before a failed save is sent again: doubling from the first, up to the second. */
@@ -44,6 +46,9 @@ export const settings = {
   /** A slowed phone doubles its rate again after each such stretch without being cut off. */
   slowStepMs: 60000,
 };
+
+/** False when the settings row asks for no replay of missed strokes. */
+export let autoReplay = true;
 
 // ?name=value overrides any of the above, so tests can force a split or a short replay.
 const fromUrl = new Set<string>();
@@ -82,7 +87,8 @@ function valid(raw: unknown): Row {
 
 function apply(row: Row): void {
   if (row.points_before_split !== undefined && !fromUrl.has('splitPoints')) settings.splitPoints = row.points_before_split;
-  // 0 turns off automatic replay (a later ticket); the Replay button then keeps the built-in 15 s.
+  // 0 turns off automatic replay; the Replay button then keeps the built-in 15 s.
+  if (row.longest_replay_seconds !== undefined) autoReplay = row.longest_replay_seconds > 0;
   if (row.longest_replay_seconds !== undefined && !fromUrl.has('replayMaxTotalMs'))
     settings.replayMaxTotalMs = row.longest_replay_seconds > 0 ? row.longest_replay_seconds * 1000 : 15000;
   if (row.updates_per_second !== undefined && !fromUrl.has('updatesPerSecond')) settings.updatesPerSecond = row.updates_per_second;

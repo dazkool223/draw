@@ -1,4 +1,5 @@
 import type { AuthError, Session } from '@supabase/supabase-js';
+import { Absence } from './absence';
 import type { Stroke } from './document';
 import type { Editor } from './editor';
 import { Follower } from './follow';
@@ -6,6 +7,7 @@ import { newId } from './ids';
 import { readLine } from './line-message';
 import { LineSender } from './line-sender';
 import { Live } from './live';
+import { lastPosition } from './missed';
 import { offline, onOffline } from './net';
 import { Outbox, type Stored } from './outbox';
 import { Pace } from './pace';
@@ -81,6 +83,7 @@ class App {
   private hidden = new Set<string>();
   /** What keeps the open drawing up to date and shows who else is in it. All stop when the drawing is left. */
   private follower: Follower | null = null;
+  private absence: Absence | null = null;
   private live: Live | null = null;
   private here: Here | null = null;
   private place: Place | null = null;
@@ -109,6 +112,8 @@ class App {
       this.sender?.drop(g);
       this.shown?.undo(g);
     };
+    this.editor.hooks.onInterrupt = () => this.absence?.interrupt();
+    this.editor.doc.onChange(() => this.absence?.changed());
     this.editor.addClear((opener) => this.openClear(opener));
     byId('back').addEventListener('click', () => this.back());
     byId('people-btn').addEventListener('click', (e) => {
@@ -399,9 +404,10 @@ class App {
       document.title = `${loaded.name} - Drawing`;
       this.adopt(sync, loaded, waiting);
       this.shown = sync;
+      // Before the cover comes off, so the finished picture is never seen ahead of a replay.
+      this.follow(sync, loaded, asked);
       this.loading.hidden = true;
       this.saving();
-      this.follow(sync, loaded.revision, asked);
     } catch (e) {
       if (ctl.signal.aborted || visit !== this.visit) return;
       this.leave();
@@ -466,10 +472,14 @@ class App {
     this.editor.refresh();
   }
 
-  /** Starts keeping the open drawing up to date, from the revision it was read at. */
-  private follow(sync: Sync, revision: number, asked: number): void {
+  /** Starts keeping the open drawing up to date, from what was read, and replays what was missed. */
+  private follow(sync: Sync, read: Loaded, asked: number): void {
     const id = sync.canvas;
-    const follower = new Follower(id, revision, asked, {
+    // First, so that it hears of a return before the follower asks the database about it.
+    const absence: Absence = new Absence(this.me, id, this.editor.doc, this.editor.view, () => follower.position);
+    const follower: Follower = new Follower(id, read.revision, lastPosition(read.strokes), asked, {
+      advanced: () => absence.keep(),
+      current: (at) => absence.current(at),
       flight: () => sync.flight,
       apply: (rows) => this.apply(sync, rows),
       place: (stroke, position) => this.editor.doc.merge({ place: [[stroke.id, position]] }),
@@ -477,7 +487,7 @@ class App {
       drop: (stroke) => this.drop(stroke),
       cleared: () => {
         // A replay under way still holds the cleared lines, and cleared lines are not replayed.
-        this.editor.view.stopReplay();
+        this.editor.view.stopFullReplay();
         this.say(CLEARED);
       },
       adopt: (loaded, confirmed) => {
@@ -511,6 +521,8 @@ class App {
       lost: () => follower.check(),
     });
     this.follower = follower;
+    this.absence = absence;
+    absence.open();
     this.here = here;
     this.live = live;
     const sender = new LineSender(
@@ -627,6 +639,8 @@ class App {
     this.live?.stop();
     this.here?.stop();
     this.follower = this.live = this.here = null;
+    this.absence?.stop();
+    this.absence = null;
     this.showHere();
     closePeople();
     closeClear();
