@@ -120,15 +120,17 @@ test('the drawing keeps its proportions when the screen is resized or rotated', 
   for (const k of ['x0', 'y0', 'x1', 'y1'] as const) expect(Math.abs(after[k] - before[k])).toBeLessThan(0.02);
 });
 
-test('the page is one self-contained HTML file that makes no other requests', async ({ page, baseURL }) => {
+test('the page is one self-contained HTML file, with only the Home Screen files beside it', async ({ page, baseURL }) => {
   const dist = fileURLToPath(new URL('../dist/', import.meta.url));
-  expect(readdirSync(dist)).toEqual(['index.html']);
-  const html = readFileSync(dist + 'index.html', 'utf8');
+  const beside = ['icon-180.png', 'icon-192.png', 'icon-512.png', 'manifest.webmanifest'];
+  expect(readdirSync(dist).sort()).toEqual([...beside, 'index.html'].sort());
+  // The phone fetches those for the Home Screen. The page works without them, and links to nothing else.
+  const html = readFileSync(dist + 'index.html', 'utf8').replace(/<link rel="(manifest|icon|apple-touch-icon)"[^>]* href="\.\/(manifest\.webmanifest|icon-\d+\.png)">/g, '');
   expect(html).not.toMatch(/<(script|link|img)[^>]+(src|href)=["'](?!data:|#)/i);
   expect(html).not.toMatch(/url\(\s*["']?https?:/i);
   const urls: string[] = [];
   page.on('request', (r) => urls.push(r.url()));
   await page.goto('/?local');
   await page.reload();
-  expect(urls.filter((u) => !u.startsWith('data:') && !u.startsWith('blob:'))).toEqual([baseURL + '?local', baseURL + '?local']);
+  expect(urls.filter((u) => !u.startsWith('data:') && !u.startsWith('blob:') && !beside.some((f) => u === baseURL + f))).toEqual([baseURL + '?local', baseURL + '?local']);
 });

@@ -29,6 +29,7 @@ const drawingShown = async (page: Page) => {
 };
 async function enter(page: Page, nickname: string, hash = '') {
   await page.goto('/' + Q + hash);
+  if (hash) await stayInBrowser(page);
   await page.getByLabel('Nickname').fill(nickname);
   await page.getByRole('button', { name: 'Continue' }).click();
 }
@@ -65,6 +66,12 @@ async function makeInvite(page: Page) {
   await closePeople(page);
   return { code: shown.replace('-', ''), shown, link };
 }
+/** A new person on an iPhone is shown the Home Screen first; here they stay in the browser. home-screen.spec.ts tests the steps. */
+async function stayInBrowser(page: Page) {
+  if (!(await page.evaluate(() => navigator.userAgent.includes('iPhone')))) return;
+  await page.getByRole('button', { name: 'Continue in the browser' }).click();
+  await page.getByRole('button', { name: 'Continue anyway' }).click();
+}
 /** The part of a link a phone opens, keeping the test's short waits. */
 const open = (link: string) => '/' + Q + link.slice(link.indexOf('#'));
 async function useCode(page: Page, text: string) {
@@ -96,6 +103,7 @@ test.describe('joining', () => {
     expect(link).not.toContain('?');
     expect(link).toMatch(/#\/join\/[A-Z2-9]{8}$/);
     await bob.goto(open(link));
+    await stayInBrowser(bob);
     await expect(bob.getByText('You have been invited to a drawing')).toBeVisible();
     expect(fake.calls.filter((c) => c.path === 'auth/signup')).toHaveLength(1);
     await bob.getByLabel('Nickname').fill('Bob');
@@ -115,6 +123,7 @@ test.describe('joining', () => {
   test('the invite survives a reload during the nickname step', async ({ browser }, info) => {
     const { bob, id, link } = await setup(browser, info);
     await bob.goto(open(link));
+    await stayInBrowser(bob);
     await expect(bob.getByText('You have been invited')).toBeVisible();
     await bob.reload();
     await expect(bob.getByText('You have been invited')).toBeVisible();

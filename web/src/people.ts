@@ -2,7 +2,7 @@ import { icon } from './icons';
 import { stagger } from './motion';
 import { looks, pal } from './pal';
 import { h } from './screens';
-import { inviteLink, rememberInvite, rememberedInvite, showCode, type MadeInvite } from './invite';
+import { copyText, inviteLink, rememberInvite, rememberedInvite, showCode, type MadeInvite } from './invite';
 import type { Here } from './presence';
 import { authed, db, rpc, say, ServerError, unwrap } from './server';
 import { openSheet } from './sheet';
@@ -289,17 +289,15 @@ function invitePart(o: Opts, body: HTMLElement, dlg: HTMLDialogElement, row: Row
     const actions = h('div', { class: 'actions' });
     let ticked = 0;
     const copy = async (text: string, what: string, from: HTMLElement) => {
-      try {
-        if (!navigator.clipboard || !isSecureContext) throw new Error('no clipboard');
-        await navigator.clipboard.writeText(text);
-        note.textContent = `The ${what} was copied.`;
-        // The icon on the button that was tapped is a tick for a moment.
-        actions.parentElement?.querySelectorAll('.copy').forEach((b) => b.classList.toggle('done', b === from));
-        clearTimeout(ticked);
-        ticked = window.setTimeout(() => from.classList.remove('done'), 1800);
-      } catch {
+      if (!(await copyText(text))) {
         note.textContent = `This page cannot copy here. Select the ${what} above and copy it by hand.`;
+        return;
       }
+      note.textContent = `The ${what} was copied.`;
+      // The icon on the button that was tapped is a tick for a moment.
+      actions.parentElement?.querySelectorAll('.copy').forEach((b) => b.classList.toggle('done', b === from));
+      clearTimeout(ticked);
+      ticked = window.setTimeout(() => from.classList.remove('done'), 1800);
     };
     const copyLink = makeButton('Copy link', () => void copy(link, 'link', copyLink));
     copyLink.classList.add('copy');

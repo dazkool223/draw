@@ -20,6 +20,7 @@ import { authed, db, isNetworkProblem, rpc, say, ServerError, unwrap } from './s
 import { applyCachedSettings, applyServerSettings, settings } from './settings';
 import { h, listScreen, loadingScreen, messageScreen, nicknameScreen, type DrawingRow } from './screens';
 import { approvalProblem, CODE_RULE, codeInHash, inviteProblem, readCode } from './invite';
+import { onHomeScreen, stepsScreen, wantsSteps } from './home-screen';
 import { closeClear, openClear } from './clear';
 import { closePeople, openPeople } from './people';
 import { wireSheet } from './sheet';
@@ -145,7 +146,11 @@ class App {
     for (const id of ['people', 'clear']) wireSheet(byId<HTMLDialogElement>(id));
     this.retry.addEventListener('click', () => this.syncs.forEach((s) => s.retryNow()));
     this.close.addEventListener('click', () => this.say(''));
-    addEventListener('hashchange', () => this.me && void this.route());
+    addEventListener('hashchange', () => {
+      if (this.me) void this.route();
+      // Another invite opened over the steps, which show the code of the one before.
+      else if (this.screen.querySelector('.steps')) this.welcome();
+    });
     addEventListener('online', () => {
       this.syncs.forEach((s) => s.retryNow());
       if (this.shown) void this.readSettings();
@@ -195,7 +200,7 @@ class App {
     this.show(loadingScreen('Opening…'));
     try {
       const profile = await this.findProfile();
-      if (!profile) return this.askNickname();
+      if (!profile) return this.welcome();
       this.nickname = profile.nickname;
       // Before `me` is set, so no drawing is opened without the lines waiting for it.
       await this.restore(profile.id);
@@ -224,11 +229,19 @@ class App {
     }
   }
 
+  /** Somebody this browser does not know: on an iPhone an invite first shows the way to the Home Screen. */
+  private welcome(): void {
+    const invite = codeInHash(location.hash);
+    if (invite && invite !== 'bad' && wantsSteps()) this.show(stepsScreen(invite.code, () => this.askNickname()));
+    else this.askNickname();
+  }
+
   private askNickname(change = false): void {
+    const invited = codeInHash(location.hash) ? 'You have been invited to a drawing. Choose a nickname to join it.' : undefined;
     this.show(
       nicknameScreen({
         current: change ? this.nickname : undefined,
-        intro: codeInHash(location.hash) ? 'You have been invited to a drawing. Choose a nickname to join it.' : undefined,
+        intro: invited ?? (!change && onHomeScreen() ? 'After this you can paste your invite code.' : undefined),
         cancel: change ? () => void this.route() : undefined,
         submit: async (name) => {
           try {

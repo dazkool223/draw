@@ -96,6 +96,8 @@ test('a removed person sees their open drawing close, cannot open it again, and 
 
 test('a removal whose announcement is lost is found at the next line, which is not saved', async ({ browser }, info) => {
   const { id, pages: [bob] } = await together(browser, info, 'Bob');
+  // The page looks once more right after it connects. That look has to be over, or it finds the removal first.
+  await bob.waitForTimeout(700);
   fake.muted = true;
   fake.endMembership(id, fake.userByNickname('Bob'));
   await drag(bob, [0.2, 0.3], [0.7, 0.3]);

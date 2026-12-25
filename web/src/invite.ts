@@ -24,6 +24,17 @@ export const CODE_RULE = 'An invite has 8 letters or digits, and an approval cod
 /** XXXX-XXXX, for reading aloud and typing. */
 export const showCode = (code: string): string => code.replace(/(.{4})(?!$)/g, '$1-');
 
+/** Puts text on the clipboard. False where the page may not, and then the person has to copy it by hand. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (!navigator.clipboard || !isSecureContext) return false;
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The page's own address with the code in the hash, so the code never reaches a web server. */
 export const inviteLink = (code: string): string => `${location.origin}${location.pathname}#/join/${code}`;
 

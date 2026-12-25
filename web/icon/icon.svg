@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" stroke-linecap="round" stroke-linejoin="round" fill="none">
+  <!-- The phone rounds the corners itself, so the desk goes to the edges. What matters stays in the middle 80%. -->
+  <rect width="512" height="512" fill="#e6d3ae"/>
+  <g transform="rotate(-4 256 256)">
+    <rect x="98" y="116" width="316" height="316" rx="12" fill="#c9ad7c"/>
+    <rect x="92" y="106" width="316" height="316" rx="10" fill="#fff"/>
+    <g stroke="#5d4d3c" stroke-width="13"><path d="M132 126V84M182 126V84M232 126V84M282 126V84M332 126V84M382 126V84"/></g>
+    <path d="M134 338c44-110 98-140 104-84s-52 92-38 28 84-108 108-64-18 96 58 76" stroke="#2c4a98" stroke-width="27"/>
+  </g>
+  <g transform="translate(316 306) rotate(42)" stroke="#2f241a" stroke-width="11">
+    <path d="M-4 0L18-42H146V42H18z" transform="rotate(0)" fill="#f3cb5c"/>
+    <path d="M-34 0L18-42V42z" fill="#fcf6e8"/><path d="M-34 0L-12-18V18z" fill="#2f241a"/>
+  </g>
+</svg>
