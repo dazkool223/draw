@@ -83,7 +83,7 @@ const same = (a: Page, b: Page) =>
   expect.poll(async () => maxDiff(await shot(a), await shot(b)), { timeout: 15000 }).toBe(0);
 
 test.describe('strokes between two people', () => {
-  test('a finished line appears in the other browser and is saved only by its author', async ({ browser }, info) => {
+  test('a finished line appears in the other browser and is saved only by its author @core', async ({ browser }, info) => {
     const { ann, bob, id, bobId } = await pair(browser, info);
     await pick(ann, 'Red');
     await drag(ann, [0.2, 0.4], [0.8, 0.4]);
@@ -127,7 +127,7 @@ test.describe('strokes between two people', () => {
 });
 
 test.describe('missed announcements', () => {
-  test('a lost announcement in the middle is repaired by the next one', async ({ browser }, info) => {
+  test('a lost announcement in the middle is repaired by the next one @core', async ({ browser }, info) => {
     // The messages of a line being drawn would show it without any announcement.
     fake.dropLine = () => true;
     const { ann, bob } = await pair(browser, info);

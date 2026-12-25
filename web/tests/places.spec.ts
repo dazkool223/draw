@@ -180,7 +180,7 @@ test.describe('taking a place', () => {
     expect(takes('Ann')).toHaveLength(1);
   });
 
-  test("with both places taken, the third person's line fades with a message and nobody else gets it", async ({ browser }, info) => {
+  test("with both places taken, the third person's line fades with a message and nobody else gets it @core", async ({ browser }, info) => {
     const { ann, bob, cat, id } = await three(browser, info, { placeWaitMs: 60000 });
     await fill(ann, bob, id);
     const onAnn = await watch(ann, 0.6);

@@ -64,7 +64,7 @@ const tap = (page: Page, name: string) => panel(page).getByRole('button', { name
 const closed = (page: Page) => expect(page.getByRole('heading', { name: 'Drawing closed' })).toBeVisible();
 const role = (id: string, nickname: string) => fake.members.find((m) => m.canvas_id === id && m.user_id === fake.userByNickname(nickname))?.role;
 
-test('a removed person sees their open drawing close, cannot open it again, and the invite is dead', async ({ browser }, info) => {
+test('a removed person sees their open drawing close, cannot open it again, and the invite is dead @core', async ({ browser }, info) => {
   const { ann, id, pages: [bob] } = await together(browser, info, 'Bob');
   const code = fake.replaceInvite(id);
   await drag(bob, [0.2, 0.3], [0.7, 0.3]);

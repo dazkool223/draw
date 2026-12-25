@@ -109,7 +109,7 @@ async function restore(page: Page) {
 }
 
 test.describe('clearing', () => {
-  test('any member clears after confirming, and declining changes nothing', async ({ browser }, info) => {
+  test('any member clears after confirming, and declining changes nothing @core', async ({ browser }, info) => {
     const { ann, bob, id } = await pair(browser, info);
     await pick(ann, 'Red');
     await line(ann, 0.3);

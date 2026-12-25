@@ -98,7 +98,7 @@ async function setup(browser: Browser, info: TestInfo) {
 }
 
 test.describe('joining', () => {
-  test('a new person opens the link, chooses a nickname, joins and sees the picture; the address no longer holds the code', async ({ browser }, info) => {
+  test('a new person opens the link, chooses a nickname, joins and sees the picture; the address no longer holds the code @core', async ({ browser }, info) => {
     const { ann, bob, id, code, link } = await setup(browser, info);
     expect(link).not.toContain('?');
     expect(link).toMatch(/#\/join\/[A-Z2-9]{8}$/);

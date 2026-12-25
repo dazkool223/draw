@@ -306,7 +306,7 @@ test.describe('playing', () => {
     expect(reached(await samples(), 0.88) - back).toBeLessThan(500);
   });
 
-  test('two people drawing at once are played at the same time', async ({ browser }, info) => {
+  test('two people drawing at once are played at the same time @core', async ({ browser }, info) => {
     const { ann, bob, id } = await pair(browser, info);
     const carol = await guest(browser, info, id, 'Carol');
     await expect(ann.locator('#here')).toHaveText('Bob and Carol are here');

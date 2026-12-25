@@ -159,7 +159,7 @@ const finished = async (samples: () => Promise<Sample[]>, row = 0) =>
 const everReplayed = async (samples: () => Promise<Sample[]>) => (await samples()).some((s) => s.replaying);
 
 test.describe('opening', () => {
-  test('only what others drew since the last visit is replayed, in order, and only once', async ({ browser }, info) => {
+  test('only what others drew since the last visit is replayed, in order, and only once @core', async ({ browser }, info) => {
     const { ann, id, annId, bobId } = await alone(browser, info);
     await drag(ann, [0.1, 0.2], [0.9, 0.2], 8);
     await expect.poll(() => fake.live(id).length).toBe(1);

@@ -124,7 +124,7 @@ async function reconnect(page: Page, user: string) {
 }
 
 test.describe('drawing without a connection', () => {
-  test('lines drawn offline survive a reload and arrive once, in order, the same for both people', async ({ browser }, info) => {
+  test('lines drawn offline survive a reload and arrive once, in order, the same for both people @core', async ({ browser }, info) => {
     const { ann, id, annId } = await artist(browser, info);
     const bob = await friend(browser, info, id, 'Bob');
     fake.cutOff(annId);

@@ -27,7 +27,7 @@ test('toolbar offers eight colours and three sizes, each at least 44px, with one
   await expect(page.getByRole('radio', { name: 'Black', exact: true })).toHaveAttribute('aria-checked', 'false');
 });
 
-test('a line appears in the chosen colour along the path and nowhere else', async ({ page }) => {
+test('a line appears in the chosen colour along the path and nowhere else @core', async ({ page }) => {
   await pick(page, 'Red');
   await drag(page, [0.2, 0.3], [0.8, 0.3]);
   await pick(page, 'Blue');

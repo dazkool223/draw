@@ -20,7 +20,7 @@ async function eraseDown(page: Page, fx: number) {
   await drag(page, [fx, 0.3], [fx, 0.7]);
 }
 
-test('erasing removes only the part under the eraser, and the rest of the line stays', async ({ page }) => {
+test('erasing removes only the part under the eraser, and the rest of the line stays @core', async ({ page }) => {
   await drawLine(page);
   await eraseDown(page, 0.5);
   const s = await shot(page);

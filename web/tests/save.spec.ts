@@ -108,7 +108,7 @@ test.describe('signing in', () => {
     expect(fake.profiles.size).toBe(1);
   });
 
-  test('a returning person is recognised and not signed in again', async ({ page }) => {
+  test('a returning person is recognised and not signed in again @core', async ({ page }) => {
     await join(page, 'Ann');
     await listShown(page);
     await make(page, 'Sky');

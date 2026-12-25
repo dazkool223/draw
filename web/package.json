@@ -8,6 +8,7 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit && vite build",
     "test": "playwright test",
+    "test:quick": "node scripts/quick.mjs",
     "serve": "node scripts/serve.mjs",
     "serve:lan": "node scripts/serve.mjs --lan"
   },
