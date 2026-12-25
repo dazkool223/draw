@@ -57,8 +57,9 @@ svg .bold { stroke-width: 4.5; }
 
 /* ---------------------------------------------------------------- the canvas */
 
+/* As wide as the largest paper that fits under the title and over the tools, so those line up with it. */
 #app {
-  height: 100%; width: 100%; max-width: 480px; margin: 0 auto; display: flex; flex-direction: column;
+  height: 100%; width: 100%; max-width: max(480px, 100dvh - 164px); margin: 0 auto; display: flex; flex-direction: column;
   padding: var(--safe-t) var(--safe-r) var(--safe-b) var(--safe-l);
 }
 #top { flex: none; }
@@ -302,7 +303,7 @@ dialog.going:not([open]) { display: block; position: fixed; left: 0; right: 0; b
 .copy.done .a { opacity: 0; }
 .copy.done .b { opacity: 1; }
 
-/* ---------------------------------------------------------------- narrow, and on its side */
+/* ---------------------------------------------------------------- narrow, on its side, and on a computer */
 
 @media (max-width: 379px) {
   .colours { grid-template-columns: repeat(4, 1fr); }
@@ -312,7 +313,8 @@ dialog.going:not([open]) { display: block; position: fixed; left: 0; right: 0; b
   .tools[data-on=eraser]::before { translate: calc(100% + 2px) 0; }
   #toolbar { padding-left: 4px; padding-right: 4px; }
 }
-@media (orientation: landscape) and (max-height: 600px) {
+/* A phone on its side, and any window clearly wider than it is tall: the paper takes the whole height. */
+@media (orientation: landscape) and (max-height: 600px), (min-aspect-ratio: 5/4) {
   #app { max-width: none; flex-direction: row; }
   #top { width: 116px; }
   #bar { flex-direction: column; align-items: flex-start; gap: 0; }
@@ -328,14 +330,30 @@ dialog.going:not([open]) { display: block; position: fixed; left: 0; right: 0; b
   .tools[data-on=eraser]::before { translate: calc(100% + 4px) 0; }
   /* The ledge takes no width, and the friends sit under the tools. */
   #ledge { width: 0; height: auto; }
-  /* They stand a little closer, so that three and a number stay clear of the paper. */
+  /* They stand a little closer, so that three stay clear of the paper. */
   #peek { right: -116px; bottom: 6px; }
   #peek .pal + .pal { margin-left: -8px; }
+  /* The number and the pencil stand above them: beside them there is no room. */
+  .rest, .someone { position: absolute; bottom: 100%; }
+  .rest { right: 0; }
+  .someone { left: 0; }
   #above { left: auto; right: calc(100% + 4px); bottom: auto; top: 50%; translate: 0 -50%; align-items: flex-end; width: max-content; max-height: 100%; }
   #tray { width: 212px; max-width: none; }
   .colours { grid-template-columns: repeat(4, 1fr); }
   #tray.going[hidden] { position: static; }
   body.drawing #notice { top: calc(var(--safe-t) + 8px); left: calc(var(--safe-l) + 124px); right: calc(var(--safe-r) + 128px); }
+}
+
+/* On a wide window the title and the tools stay near the paper, not at the far edges. */
+@media (min-width: 1000px) and (min-aspect-ratio: 5/4) {
+  #app { max-width: calc(100dvh + 236px); }
+}
+/* With room all around, a panel opens in the middle and not from the bottom. */
+@media (min-width: 700px) and (min-height: 601px) {
+  #people, #clear { margin: auto; }
+  dialog.going:not([open]) { top: 0; }
+  .head { cursor: default; }
+  .head::before { content: none; }
 }
 
 /* Nothing moves while this person draws, or for someone who asked for less motion. */

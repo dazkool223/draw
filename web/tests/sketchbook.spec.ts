@@ -420,3 +420,35 @@ for (const [w, h] of [[320, 568], [780, 360]]) {
     await drawingShown(page);
   });
 }
+
+// `least` is the part of the window's shorter side that the paper takes at the least.
+for (const [w, h, least] of [[1920, 1080, 0.95], [1440, 900, 0.95], [1280, 640, 0.95], [1024, 768, 0.95], [900, 800, 0.75], [768, 1024, 0.95]]) {
+  test(`the paper uses the room of a ${w} x ${h} window, with the controls beside it and panels in the middle`, async ({ page, isMobile }) => {
+    test.skip(!!isMobile, 'a computer or a tablet');
+    await page.setViewportSize({ width: w, height: h });
+    await enter(page, 'Ann');
+    const id = await create(page);
+    for (const name of ['Bob', 'Cat', 'Dee', 'Eve']) ghost(id, name);
+    await expect(pals(page)).toHaveCount(3);
+    await settled(page);
+    const paper = await paperBox(page);
+    expect(paper.width).toBeGreaterThanOrEqual(Math.min(w, h) * least);
+    for (const b of await page.locator('button:visible').all()) {
+      const box = (await b.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(w);
+      expect(box.y + box.height).toBeLessThanOrEqual(h);
+      expect(box.x < paper.x + paper.width && box.x + box.width > paper.x && box.y < paper.y + paper.height && box.y + box.height > paper.y).toBe(false);
+      // Near the paper, not at the far edges of a wide window.
+      expect(box.x).toBeGreaterThan(paper.x - 140);
+      expect(box.x + box.width).toBeLessThan(paper.x + paper.width + 150);
+    }
+    await page.locator('#people-btn').click();
+    await expect(panel(page, 'People')).toBeVisible();
+    await settled(page);
+    const people = (await panel(page, 'People').boundingBox())!;
+    expect(Math.abs(people.y + people.height / 2 - h / 2)).toBeLessThan(2);
+    expect(Math.abs(people.x + people.width / 2 - w / 2)).toBeLessThan(2);
+  });
+}
