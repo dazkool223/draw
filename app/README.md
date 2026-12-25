@@ -68,7 +68,7 @@ The owner installed the first build on 2026-12-25 and says it works. Tick what h
 
 ## Try the widget
 
-Needs the migration `20261226120000_draw_widget.sql` on the live project. Open Doodly once first, so that it gets the widget's key.
+Open Doodly once first, so that it gets the widget's key.
 
 - [ ] Hold the home screen, choose Widgets, then Doodly. It asks for a drawing and then shows its picture
 - [ ] A tap opens that drawing, also when the app was closed
