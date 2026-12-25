@@ -5,7 +5,8 @@ import type { BrowserContext, Route, WebSocketRoute } from '@playwright/test';
  * A stand-in for the Supabase project, answering the page's requests inside the browser. It holds
  * one in-memory state, so several browser contexts (several people) can share it, and it follows
  * the rules and error codes of supabase/migrations/20261217120000_draw_save_drawings.sql, with
- * clearing, restoring and the clean-up of 20261224140000_draw_clear_and_restore.sql.
+ * clearing, restoring and the clean-up of 20261224140000_draw_clear_and_restore.sql, and removing,
+ * leaving, deleting and who takes over of 20261225120000_draw_manage.sql.
  * It also plays the part of the Realtime service on a websocket, with the messages the client
  * library really sends and expects (protocol 2.0.0): joins that check membership from the access
  * token, heartbeats, presence, leaving, and the database's `changed` announcement each time a
@@ -69,7 +70,7 @@ export interface StrokeRow {
 interface Canvas {
   id: string;
   name: string;
-  created_by: string;
+  created_by: string | null;
   created_at: string;
   revision: number;
   last_position: number;
@@ -125,7 +126,8 @@ export class FakeSupabase {
   users = new Map<string, { epoch: number; refresh: Set<string> }>();
   profiles = new Map<string, { id: string; nickname: string; created_at: string }>();
   canvases = new Map<string, Canvas>();
-  members: Array<{ canvas_id: string; user_id: string; role: string; joined_at: string }> = [];
+  /** `seen` is Date.now() when the member last opened the drawing. */
+  members: Array<{ canvas_id: string; user_id: string; role: string; joined_at: string; seen: number }> = [];
   creators = new Map<string, { note: string }>();
   creatorCodes = new Map<string, { note: string; expires: number }>();
   invites = new Map<string, { hash: string; created_at: string; expires_at: string }>();
@@ -236,7 +238,8 @@ export class FakeSupabase {
 
   /** A person joins a drawing; joined_at never repeats, so the order is certain. */
   join(canvas: string, user: string, role = 'member'): void {
-    this.members.push({ canvas_id: canvas, user_id: user, role, joined_at: new Date(Date.now() + this.tick++).toISOString() });
+    this.members.push({ canvas_id: canvas, user_id: user, role, joined_at: new Date(Date.now() + this.tick++).toISOString(), seen: Date.now() });
+    this.announcePeople(canvas);
   }
 
   approve(user: string, note = 'test'): void {
@@ -474,13 +477,18 @@ export class FakeSupabase {
   }
 
   /** Sends a `changed` message with any payload at all to everybody on the drawing's channel. */
-  announceRaw(canvas: string, payload: unknown): void {
+  announceRaw(canvas: string, payload: unknown, name = 'changed'): void {
     // What the real service sends for realtime.send: a binary user broadcast, with an id it adds.
     const topic = Buffer.from(`realtime:draw:${canvas}`);
-    const event = Buffer.from('changed');
+    const event = Buffer.from(name);
     const body = Buffer.from(JSON.stringify(payload ?? null));
     const frame = Buffer.concat([Buffer.from([4, topic.length, event.length, 0, 1]), topic, event, body]);
     for (const s of this.sockets) if (s.topics.has(topic.toString())) this.send(s, () => s.ws.send(frame));
+  }
+
+  /** The trigger on the members. The service remembers who may listen, so a removed person hears it too. */
+  private announcePeople(canvas: string): void {
+    if (!this.muted) this.announceRaw(canvas, { id: randomUUID() }, 'people');
   }
 
   private send(s: Sock, how: () => void): void {
@@ -801,6 +809,32 @@ export class FakeSupabase {
         return this.newInvite(a, user);
       case 'draw_join':
         return this.joinWith(a, user);
+      case 'draw_remove_member': {
+        if (!this.isCreator(a.canvas, user)) return fail(404, 'not_found');
+        if (!a.person || a.person === user) return fail(400, 'bad_request');
+        if (this.member(a.canvas, a.person)) {
+          this.invites.delete(a.canvas);
+          this.endMembership(a.canvas, a.person);
+        }
+        return { status: 204 };
+      }
+      case 'draw_make_creator': {
+        if (!this.isCreator(a.canvas, user)) return fail(404, 'not_found');
+        const m = this.members.find((x) => x.canvas_id === a.canvas && x.user_id === a.person);
+        if (!m) return fail(404, 'not_member');
+        m.role = 'creator';
+        this.announcePeople(a.canvas);
+        return { status: 204 };
+      }
+      case 'draw_leave':
+        if (this.member(a.canvas, user)) this.endMembership(a.canvas, user);
+        return { status: 204 };
+      case 'draw_delete_canvas':
+        if (!this.isCreator(a.canvas, user)) return fail(404, 'not_found');
+        this.deleteCanvas(a.canvas);
+        return { status: 204 };
+      case 'draw_opened':
+        return this.opened(a, user);
       case 'draw_take_place':
         return this.takePlace(a, user);
       case 'draw_leave_place':
@@ -809,6 +843,39 @@ export class FakeSupabase {
       default:
         return { status: 404, body: { message: `no function ${name}` } };
     }
+  }
+
+  private deleteCanvas(id: string): void {
+    this.canvases.delete(id);
+    this.invites.delete(id);
+    this.members = this.members.filter((m) => m.canvas_id !== id);
+    this.strokes = this.strokes.filter((s) => s.canvas_id !== id);
+    this.places = this.places.filter((p) => p.canvas_id !== id);
+    this.announcePeople(id);
+  }
+
+  /** A membership ends, and somebody stays in charge or the drawing goes. */
+  endMembership(canvas: string, user: string): void {
+    this.members = this.members.filter((m) => !(m.canvas_id === canvas && m.user_id === user));
+    this.places = this.places.filter((p) => !(p.canvas_id === canvas && p.user_id === user));
+    const left = this.members.filter((m) => m.canvas_id === canvas).sort((a, b) => (a.joined_at < b.joined_at ? -1 : 1));
+    if (!left.length) return this.deleteCanvas(canvas);
+    if (!left.some((m) => m.role === 'creator')) left[0].role = 'creator';
+    const c = this.canvases.get(canvas)!;
+    if (c.created_by === user) c.created_by = null;
+    this.announcePeople(canvas);
+  }
+
+  private opened(a: any, me: string): Reply {
+    const here = this.members.filter((m) => m.canvas_id === a.canvas);
+    const mine = here.find((m) => m.user_id === me);
+    if (!mine) return fail(404, 'not_found');
+    mine.seen = Date.now();
+    const since = Date.now() - 14 * 86400000;
+    if (mine.role === 'creator' || here.some((m) => m.seen > since && (m.role === 'creator' || m.joined_at < mine.joined_at))) return { status: 204 };
+    mine.role = 'creator';
+    this.announcePeople(a.canvas);
+    return { status: 204 };
   }
 
   private cleanName(raw: unknown): string | null {

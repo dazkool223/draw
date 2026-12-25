@@ -20,6 +20,8 @@ export interface FollowHost {
   cleared(): void;
   /** More of the drawing's order is on the canvas: `position` has risen. */
   advanced(): void;
+  /** The database no longer shows this person the drawing: they were removed, or it was deleted. */
+  gone(): void;
   /** Everything saved up to `asked`, by Date.now(), is on the canvas. */
   current(asked: number): void;
   /** Replaces the drawing with what was read, keeping what is not saved and what was confirmed meanwhile. */
@@ -217,6 +219,7 @@ export class Follower {
     const rows = await authed(async () =>
       unwrap(await db().from('draw_canvases').select('revision').eq('id', this.canvas).limit(1).abortSignal(signal)),
     );
+    if (!signal.aborted && Array.isArray(rows) && !rows.length) return this.host.gone();
     const n: unknown = rows?.[0]?.revision;
     if (signal.aborted || typeof n !== 'number' || !Number.isSafeInteger(n)) return;
     if (n < known) {

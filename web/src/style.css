@@ -289,11 +289,18 @@ dialog.going:not([open]) { display: block; position: fixed; left: 0; right: 0; b
 :is(#people, #clear) p { margin: 0 0 10px; }
 .clear-part { margin-bottom: 16px; }
 .people { list-style: none; padding: 0; margin: 0 0 8px; }
-.people li { display: flex; align-items: center; gap: 10px; min-height: 54px; border-bottom: 2px dashed var(--line); }
-.people .nick { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 21px; }
+.people li { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-height: 54px; border-bottom: 2px dashed var(--line); }
+.people .nick { flex: 1; min-width: 40%; overflow-wrap: anywhere; font-size: 21px; }
 .people .you { color: var(--soft); font-size: 15px; }
 .people li > svg { width: 25px; height: 25px; flex: none; color: var(--soft); }
 .people .off .face { opacity: .4; }
+/* What a creator can do about a person, under their name. */
+.manage { flex-basis: 100%; padding: 0 0 12px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.manage > p { flex-basis: 100%; }
+:is(#people, #clear) .manage p { margin: 0; }
+.manage .actions { margin: 0; }
+.manage .error:empty, .end .error:empty { display: none; }
+.end { border-top: 2px dashed var(--line); padding-top: 12px; }
 .dot { position: absolute; right: -2px; bottom: 1px; width: 14px; height: 14px; border: 2px solid var(--sheet); border-radius: 50%; background: var(--here); }
 .invite { margin-bottom: 12px; }
 .coded { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }

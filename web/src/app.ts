@@ -109,6 +109,8 @@ class App {
   private noteTimer = 0;
   private waited = false;
   private waitTimer = 0;
+  /** The drawing this person is leaving or deleting now, which is then no surprise to find gone. */
+  private ending = '';
   /** Said once on the list after something worked there. */
   private confirmation = '';
 
@@ -128,7 +130,16 @@ class App {
     for (const id of ['people-btn', 'peek']) {
       byId(id).addEventListener('click', (e) => {
         const s = this.shown;
-        if (s) openPeople({ canvas: s.canvas, me: this.me, drawingName: s.name, opener: e.currentTarget as HTMLElement, here: this.here });
+        if (!s) return;
+        openPeople({
+          canvas: s.canvas,
+          me: this.me,
+          drawingName: s.name,
+          opener: e.currentTarget as HTMLElement,
+          here: this.here,
+          linesSaved: () => this.linesSaved(s),
+          end: (how) => this.end(s, how),
+        });
       });
     }
     for (const id of ['people', 'clear']) wireSheet(byId<HTMLDialogElement>(id));
@@ -418,6 +429,7 @@ class App {
       this.shown = sync;
       // Before the cover comes off, so the finished picture is never seen ahead of a replay.
       this.follow(sync, loaded, asked);
+      this.opened(id);
       this.loading.hidden = true;
       this.turnPage();
       this.saving();
@@ -429,6 +441,42 @@ class App {
     }
   }
 
+  /** Leaves or deletes the open drawing. Throws when it did not work, and then the drawing stays open. */
+  private async end(sync: Sync, how: 'leave' | 'delete'): Promise<void> {
+    this.ending = sync.canvas;
+    try {
+      await authed(() => rpc(how === 'leave' ? 'draw_leave' : 'draw_delete_canvas', { canvas: sync.canvas }));
+    } catch (e) {
+      this.ending = '';
+      // It may have worked, or somebody else may have been first: the database knows.
+      this.follower?.check();
+      throw e;
+    }
+    this.ending = '';
+    this.forget(sync);
+    this.confirmation = how === 'leave' ? `You left "${sync.name}".` : `"${sync.name}" was deleted.`;
+    if (this.shown === sync) this.home();
+  }
+
+  /** Drops the save queue of a drawing that is not this person's any more. */
+  private forget(sync: Sync): void {
+    sync.discard();
+    if (this.syncs.get(sync.canvas) === sync) this.syncs.delete(sync.canvas);
+  }
+
+  /** The open drawing was deleted, or this person was removed from it. */
+  private closed(sync: Sync): void {
+    if (this.shown !== sync || this.ending === sync.canvas) return;
+    this.forget(sync);
+    this.visit++;
+    this.leave();
+    this.say('');
+    // So that a reload, or going back, does not try to open it again.
+    history.replaceState(null, '', location.pathname + location.search);
+    this.cameFromList = false;
+    this.show(messageScreen('Drawing closed', `You can no longer open "${sync.name}". You were removed from it, or it was deleted.`, [['My drawings', () => this.home()]]));
+  }
+
   /** Reads the settings row. Failing is silent: the values already in use stay. */
   private readSettings(signal?: AbortSignal): Promise<void> {
     return authed(async () => {
@@ -437,6 +485,11 @@ class App {
     })
       .then((rows) => applyServerSettings(rows?.[0]))
       .catch(() => {});
+  }
+
+  /** Tells the database that this person has opened the drawing, for who is in charge. Failing is silent. */
+  private opened(canvas: string): void {
+    void authed(() => rpc('draw_opened', { canvas })).catch(() => {});
   }
 
   private openClear(opener: HTMLElement): void {
@@ -498,6 +551,7 @@ class App {
       place: (stroke, position) => this.editor.doc.merge({ place: [[stroke.id, position]] }),
       load: (signal) => authed(() => loadDrawing(id, this.me, signal)),
       drop: (stroke) => this.drop(stroke),
+      gone: () => this.closed(sync),
       cleared: () => {
         // A replay under way still holds the cleared lines, and cleared lines are not replayed.
         this.editor.view.stopFullReplay();
@@ -513,6 +567,11 @@ class App {
     here.subscribe(() => this.showHere());
     const live = new Live(id, this.me, {
       announce: (message) => follower.announce(message),
+      people: () => {
+        // The check finds out whether this person is still one of them.
+        follower.check();
+        here.refresh();
+      },
       line: (message) => {
         const line = readLine(message);
         if (!line) return;
@@ -704,6 +763,7 @@ class App {
   }
 
   private refused(sync: Sync, group: string, code: string): void {
+    if (code === 'not_found' && this.shown === sync) return this.closed(sync);
     if (this.shown === sync) {
       this.editor.doc.removeGroup(group);
       this.editor.undoStack.remove(group);

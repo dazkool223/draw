@@ -32,7 +32,8 @@ begin
   perform set_config('role', 'authenticated', true);
   perform set_config('realtime.topic', topic, true);
   select count(*) into n from realtime.messages m where m.topic = 'draw:' || c;
-  if n <> 3 then raise exception 'FAIL a member hears % of 3', n; end if;
+  -- The three changes, and that Ann herself became a member
+  if n <> 4 then raise exception 'FAIL a member hears % of 4', n; end if;
   insert into realtime.messages (topic, extension, private) values (topic, 'presence', true);
   insert into realtime.messages (topic, extension, event, private) values (topic, 'broadcast', 'line', true);
   passed := passed + 3;

@@ -5,6 +5,8 @@ import { settings } from './settings';
 export interface LiveEvents {
   /** The payload of a `changed` message from the database. Unchecked: it came over the network. */
   announce(message: unknown): void;
+  /** Somebody joined, left or was removed, a role changed, or the drawing was deleted. */
+  people(): void;
   /** The payload of a `line` message from another phone. Unchecked too. */
   line(message: unknown): void;
   /** The channel was joined. `again` is false the first time and true after a reconnect. */
@@ -107,6 +109,7 @@ export class Live {
     try {
       const ch = db().channel(this.topic, { config: { private: true, presence: { key: this.me, enabled: true } } });
       ch.on('broadcast', { event: 'changed' }, (m) => this.events.announce(m.payload));
+      ch.on('broadcast', { event: 'people' }, () => this.channel === ch && this.events.people());
       ch.on('broadcast', { event: 'line' }, (m) => this.channel === ch && this.events.line(m.payload));
       ch.on('presence', { event: 'sync' }, () => this.channel === ch && this.events.present(Object.keys(ch.presenceState())));
       ch.on('system', {}, (m) => this.channel === ch && tooMany(m) && this.events.cut());

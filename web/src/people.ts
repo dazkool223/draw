@@ -4,7 +4,7 @@ import { looks, pal } from './pal';
 import { h } from './screens';
 import { inviteLink, rememberInvite, rememberedInvite, showCode, type MadeInvite } from './invite';
 import type { Here } from './presence';
-import { authed, db, rpc, say, unwrap } from './server';
+import { authed, db, rpc, say, ServerError, unwrap } from './server';
 import { openSheet } from './sheet';
 
 interface Person {
@@ -21,7 +21,13 @@ interface Opts {
   opener: HTMLElement;
   /** Who else has the drawing open; the panel marks them and keeps the marks up to date while it is open. */
   here: Here | null;
+  /** Waits for this person's unsent lines; false when they are still not saved. */
+  linesSaved: () => Promise<boolean>;
+  /** Leaves or deletes the drawing and goes to the list. Throws when it did not work. */
+  end: (how: 'leave' | 'delete') => Promise<void>;
 }
+
+const STILL_SAVING = 'Your last lines are still being saved, so you have not left. Please try again in a moment.';
 
 const dialog = () => document.getElementById('people') as HTMLDialogElement;
 
@@ -79,7 +85,11 @@ async function load(o: Opts, body: HTMLElement, dlg: HTMLDialogElement): Promise
         ))[0] ?? null
       : null;
     if (!dlg.open) return;
-    body.replaceChildren(peopleList(people, o.me), ...(mayInvite ? [invitePart(o, body, dlg, invite)] : []));
+    body.replaceChildren(
+      peopleList(people, o.me, mayInvite ? (p) => managePart(o, body, dlg, p) : null),
+      ...(mayInvite ? [invitePart(o, body, dlg, invite)] : []),
+      endPart(o, people),
+    );
     if (o.here) markHere(body, o.here);
     stagger(body.querySelectorAll('.people li, .actions > *, .coded'), 28, { opacity: 0, translate: '0 14px' });
   } catch (e) {
@@ -90,7 +100,100 @@ async function load(o: Opts, body: HTMLElement, dlg: HTMLDialogElement): Promise
   }
 }
 
-function peopleList(people: Person[], me: string): HTMLElement {
+/** A button that asks the server for something: one request at a time, and what went wrong is said in `error`. */
+function askButton(label: string, className: string, error: HTMLElement, run: () => Promise<void>): HTMLButtonElement {
+  const b = h('button', { type: 'button', class: className }, label);
+  b.addEventListener('click', async () => {
+    error.textContent = '';
+    b.disabled = true;
+    try {
+      await run();
+    } catch (e) {
+      error.textContent = say(e);
+    } finally {
+      b.disabled = false;
+    }
+  });
+  return b;
+}
+
+/** Replaces what is in `box` with a question. Keeping things as they are is the first choice, and has the focus. */
+function confirmIn(box: HTMLElement, question: string, keep: string, yes: string, run: () => Promise<void>): void {
+  const before = [...box.childNodes];
+  const from = document.activeElement as HTMLElement | null;
+  const error = h('p', { class: 'error', role: 'alert' });
+  const no = h('button', { type: 'button' }, keep);
+  no.addEventListener('click', () => {
+    box.replaceChildren(...before);
+    from?.focus();
+  });
+  box.replaceChildren(h('p', null, question), h('div', { class: 'actions' }, no, askButton(yes, 'danger', error, run)), error);
+  no.focus();
+}
+
+/** What a creator can do about one other person. */
+function managePart(o: Opts, body: HTMLElement, dlg: HTMLDialogElement, p: Person): HTMLElement {
+  const box = h('div', { class: 'manage', role: 'group', 'aria-label': `Manage ${p.nickname}` });
+  const error = h('p', { class: 'error', role: 'alert' });
+  /** The list is read again after a change, also when somebody else made it first. */
+  const change = async (name: string) => {
+    try {
+      await authed(() => rpc(name, { canvas: o.canvas, person: p.id }));
+    } catch (e) {
+      if (!(e instanceof ServerError) || e.code !== 'not_member') throw e;
+    }
+    await load(o, body, dlg);
+    if (dlg.open) dlg.querySelector<HTMLElement>('h2')?.focus();
+  };
+  if (!p.creator) {
+    box.append(
+      h('p', { class: 'hint' }, 'A co-creator can invite and remove people, and delete the drawing.'),
+      askButton('Make co-creator', '', error, () => change('draw_make_creator')),
+    );
+  }
+  const remove = h('button', { type: 'button' }, 'Remove');
+  remove.addEventListener('click', () =>
+    confirmIn(box, `${p.nickname} will no longer see this drawing. Their lines stay. The invite stops working too, so that they cannot come back with it.`, 'Keep', `Remove ${p.nickname}`, () =>
+      change('draw_remove_member'),
+    ),
+  );
+  box.append(remove, error);
+  return box;
+}
+
+/** Leaving, and for a creator deleting, at the end of the panel. */
+function endPart(o: Opts, people: Person[]): HTMLElement {
+  const part = h('section', { class: 'end', 'aria-label': 'Leave or delete' });
+  const others = people.filter((p) => p.id !== o.me);
+  const creator = people.some((p) => p.id === o.me && p.creator);
+  const leave = h('button', { type: 'button' }, 'Leave drawing');
+  leave.addEventListener('click', () => {
+    const heir = creator && !others.some((p) => p.creator) ? others[0] : null;
+    const what = !others.length
+      ? 'Nobody else is in this drawing, so leaving deletes it for good.'
+      : `It goes from your list, and you need a new invite to come back. Your lines stay.${heir ? ` ${heir.nickname} will be in charge.` : ''}`;
+    confirmIn(part, what, 'Stay', others.length ? 'Leave' : 'Leave and delete', async () => {
+      if (others.length && !(await o.linesSaved())) {
+        part.querySelector('.error')!.textContent = STILL_SAVING;
+        return;
+      }
+      await o.end('leave');
+    });
+  });
+  const row = h('div', { class: 'actions' }, leave);
+  if (creator) {
+    const del = h('button', { type: 'button' }, icon('clear'), 'Delete drawing');
+    del.addEventListener('click', () =>
+      confirmIn(part, `"${o.drawingName}" and all its lines are deleted for everyone. This cannot be undone.`, 'Keep the drawing', 'Delete for everyone', () => o.end('delete')),
+    );
+    row.append(del);
+  }
+  part.append(row);
+  return part;
+}
+
+/** `manage` makes what a creator can do about a person; null for somebody who is not a creator. */
+function peopleList(people: Person[], me: string, manage: ((p: Person) => HTMLElement) | null): HTMLElement {
   const list = h('ul', { class: 'people', 'aria-label': 'People in this drawing' });
   const look = looks(people.map((p) => p.id));
   for (const p of people) {
@@ -106,6 +209,19 @@ function peopleList(people: Person[], me: string): HTMLElement {
       li.classList.add('off');
     }
     if (p.creator) li.append(icon('crown'));
+    if (manage && p.id !== me) {
+      const more = h('button', { type: 'button', class: 'ib', 'aria-label': `Manage ${p.nickname}`, 'aria-expanded': 'false' }, icon('dots'));
+      more.addEventListener('click', () => {
+        const open = li.querySelector('.manage');
+        // One person at a time.
+        list.querySelectorAll('.manage').forEach((x) => x.remove());
+        list.querySelectorAll('[aria-expanded=true]').forEach((x) => x.setAttribute('aria-expanded', 'false'));
+        if (open) return;
+        more.setAttribute('aria-expanded', 'true');
+        li.append(manage(p));
+      });
+      li.append(more);
+    }
     list.append(li);
   }
   return list;
@@ -147,7 +263,7 @@ function invitePart(o: Opts, body: HTMLElement, dlg: HTMLDialogElement, row: Row
     try {
       const rows = (await authed(() => rpc('draw_new_invite', { canvas: o.canvas }))) as MadeInvite[];
       rememberInvite(o.canvas, rows[0]);
-      if (dlg.open) body.replaceChildren(...[...body.children].slice(0, 1), invitePart(o, body, dlg, rows[0]));
+      if (dlg.open) part.replaceWith(invitePart(o, body, dlg, rows[0]));
     } catch (e) {
       error.textContent = say(e);
     } finally {

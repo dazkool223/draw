@@ -162,6 +162,7 @@ export class Sync {
   /** The revision the server answered with for each part it confirmed this visit. */
   private answers = new Map<string, number>();
   private running = false;
+  private closed = false;
   private inFlight: Promise<void> | null = null;
   private wake: (() => void) | null = null;
   private failures = 0;
@@ -248,6 +249,16 @@ export class Sync {
     if (maySaved || !had) this.add({ kind: 'undo', group });
     this.changed();
     void this.pump();
+  }
+
+  /** The drawing is not this person's any more: what is left to send is thrown away without a word. */
+  discard(): void {
+    this.closed = true;
+    for (const i of this.queue) this.gone.add(groupOf(i));
+    this.remove(() => true);
+    this.problem = null;
+    this.changed();
+    this.wake?.();
   }
 
   /** Sends again now instead of waiting. */
@@ -364,6 +375,7 @@ export class Sync {
   }
 
   private async failed(item: Item, e: ServerError): Promise<void> {
+    if (this.closed) return;
     if (e.kind === 'refused') {
       this.failures = 0;
       this.refuse(item, e.code);
@@ -399,6 +411,7 @@ export class Sync {
 
   /** A line the server will never take goes away whole; parts it already holds are taken back too. */
   private refuse(item: Item, code: string): void {
+    if (this.closed) return;
     if (item.kind === 'undo') {
       // Nothing to take back that this person still has.
       this.remove((i) => i === item);
