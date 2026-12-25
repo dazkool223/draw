@@ -1,0 +1,11 @@
+{
+  "cli": { "appVersionSource": "remote" },
+  "build": {
+    "friends": {
+      "distribution": "internal",
+      "autoIncrement": true,
+      "node": "24.11.1",
+      "android": { "buildType": "apk" }
+    }
+  }
+}

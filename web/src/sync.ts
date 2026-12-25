@@ -163,6 +163,7 @@ export class Sync {
   private answers = new Map<string, number>();
   private running = false;
   private closed = false;
+  private halted = false;
   private inFlight: Promise<void> | null = null;
   private wake: (() => void) | null = null;
   private failures = 0;
@@ -261,6 +262,12 @@ export class Sync {
     this.wake?.();
   }
 
+  /** Sends nothing more. What is left stays on the phone for a newer version to send. */
+  halt(): void {
+    this.halted = true;
+    this.wake?.();
+  }
+
   /** Sends again now instead of waiting. */
   retryNow(): void {
     this.wake?.();
@@ -298,7 +305,7 @@ export class Sync {
     if (this.running) return;
     this.running = true;
     try {
-      while (this.queue.length && this.problem !== 'signed-out') {
+      while (!this.halted && this.queue.length && this.problem !== 'signed-out') {
         const item = this.queue[0];
         if (item.kind === 'save' && item.held) break;
         if (item.restored) {

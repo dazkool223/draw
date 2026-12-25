@@ -1,6 +1,7 @@
 import type { AuthError, Session } from '@supabase/supabase-js';
 import { Absence } from './absence';
 import { Arriving } from './arriving';
+import { inApp, listenToApp, tellApp } from './bridge';
 import { keepClock, serverNow, type Moment } from './clock';
 import type { Stroke } from './document';
 import type { Editor } from './editor';
@@ -19,9 +20,10 @@ import { Peek } from './peek';
 import { Place, type Answer } from './place';
 import { Here, hereText } from './presence';
 import { authed, db, isNetworkProblem, rpc, say, ServerError, unwrap } from './server';
-import { applyCachedSettings, applyServerSettings, settings } from './settings';
-import { h, listScreen, loadingScreen, messageScreen, nicknameScreen, type DrawingRow } from './screens';
+import { appLink, applyCachedSettings, applyServerSettings, oldest, outdated, settings } from './settings';
+import { h, listScreen, loadingScreen, messageScreen, nicknameScreen, updateScreen, type DrawingRow } from './screens';
 import { approvalProblem, CODE_RULE, codeInHash, inviteProblem, readCode } from './invite';
+import { appScreen, wantsApp } from './get-app';
 import { onHomeScreen, stepsScreen, wantsSteps } from './home-screen';
 import { closeClear, openClear } from './clear';
 import { closePeople, openPeople } from './people';
@@ -30,6 +32,8 @@ import { loadDrawing, rowStroke, Sync, type Loaded, type Problem, type Row } fro
 
 const DRAWING_HASH = /^#\/d\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const NOTE_MS = 10000;
+/** The oldest version the server asked for when this tab last reloaded for it. */
+const RELOADED_KEY = 'draw.reloaded';
 /** Who last used this browser, to know whose lines are kept when the server cannot be asked. */
 const USER_KEY = 'draw.user';
 const CLEARED = 'The drawing was cleared. It can be restored for 24 hours with the Clear button.';
@@ -123,6 +127,9 @@ class App {
   private ending = '';
   /** Said once on the list after something worked there. */
   private confirmation = '';
+  /** This version is too old: nothing more is sent, and no drawing is opened. */
+  private stale = false;
+  private atList = false;
 
   constructor(private editor: Editor) {}
 
@@ -179,6 +186,10 @@ class App {
         e.returnValue = '';
       }
     });
+    listenToApp({
+      back: () => this.deviceBack(),
+      open: (hash) => (location.hash = hash),
+    });
     void this.enter();
   }
 
@@ -210,7 +221,9 @@ class App {
   private async enter(): Promise<void> {
     this.show(loadingScreen('Opening…'));
     try {
-      const profile = await this.findProfile();
+      // Asked first, so that a version that is too old sends none of the lines it kept.
+      const [profile] = await Promise.all([this.findProfile(), this.checkVersion()]);
+      if (this.stale) return;
       if (!profile) return this.welcome();
       this.nickname = profile.nickname;
       // Before `me` is set, so no drawing is opened without the lines waiting for it.
@@ -221,6 +234,49 @@ class App {
     } catch (e) {
       this.fail(e, () => void this.enter());
     }
+  }
+
+  /** Somebody not signed in yet cannot read the settings, and has nothing to send. */
+  private async checkVersion(): Promise<void> {
+    if (await this.session().catch(() => null)) await this.readSettings();
+  }
+
+  /**
+   * This version is too old. The app asks for the update. The page reloads itself, but only once for
+   * each version asked for, so that it does not go round and round when the new page is not online yet.
+   */
+  private retire(): void {
+    if (this.stale) return;
+    // The line under the finger is finished first, and kept.
+    if (this.editor.view.drawing) return void setTimeout(() => this.retire(), 300);
+    this.stale = true;
+    this.visit++;
+    this.syncs.forEach((s) => s.halt());
+    this.leave();
+    if (inApp()) return this.show(updateScreen(appLink));
+    if (this.mayReload()) return location.reload();
+    this.show(messageScreen('This page is out of date', 'A new version should be ready in a few minutes. Lines that were not sent yet are kept on this phone.', [['Reload', () => location.reload()]]));
+  }
+
+  private mayReload(): boolean {
+    // Lines that are only in memory would be lost.
+    if (!this.outbox.safe && [...this.syncs.values()].some((s) => s.unsaved)) return false;
+    try {
+      if (sessionStorage.getItem(RELOADED_KEY) === String(oldest)) return false;
+      sessionStorage.setItem(RELOADED_KEY, String(oldest));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The phone's Back button in the app: closes what is open, then goes to the list, then leaves. */
+  private deviceBack(): void {
+    const panel = document.querySelector<HTMLDialogElement>('dialog[open]');
+    if (panel) panel.close();
+    else if (document.querySelector('#tray:not([hidden])')) this.editor.closeTray();
+    else if (this.me && !this.stale && !this.atList) this.home();
+    else tellApp('leave');
   }
 
   /** Takes up every drawing's unsent lines of this person and sends them, whichever screen is open. */
@@ -255,6 +311,7 @@ class App {
   private welcome(): void {
     const invite = codeInHash(location.hash);
     if (invite && invite !== 'bad' && wantsSteps()) this.show(stepsScreen(invite.code, () => this.askNickname()));
+    else if (invite && invite !== 'bad' && wantsApp()) this.show(appScreen(invite.code, () => this.askNickname()));
     else this.askNickname();
   }
 
@@ -263,7 +320,7 @@ class App {
     this.show(
       nicknameScreen({
         current: change ? this.nickname : undefined,
-        intro: invited ?? (!change && onHomeScreen() ? 'After this you can paste your invite code.' : undefined),
+        intro: invited ?? (!change && (onHomeScreen() || inApp()) ? 'After this you can paste your invite code.' : undefined),
         cancel: change ? () => void this.route() : undefined,
         submit: async (name) => {
           try {
@@ -277,7 +334,8 @@ class App {
               // A sign-in from before may have left lines; a new one cannot have.
               await this.restore(session.user.id);
             }
-            await authed(() => rpc('draw_set_nickname', { nickname: name }));
+            await Promise.all([authed(() => rpc('draw_set_nickname', { nickname: name })), change ? null : this.readSettings()]);
+            if (this.stale) return null;
             this.me = session!.user.id;
             this.remember(this.me);
             this.measured();
@@ -295,6 +353,7 @@ class App {
   // ---------------------------------------------------------------- where
 
   private async route(): Promise<void> {
+    if (this.stale) return;
     const visit = ++this.visit;
     this.again = null;
     this.opening?.abort();
@@ -362,7 +421,8 @@ class App {
   }
 
   private back(): void {
-    if (this.cameFromList) history.back();
+    // The app keeps no history of its own to go back in.
+    if (this.cameFromList && !inApp()) history.back();
     else this.home();
   }
 
@@ -394,6 +454,7 @@ class App {
           changeNickname: () => this.askNickname(true),
         }),
       );
+      this.atList = true;
     } catch (e) {
       if (visit === this.visit) this.fail(e, () => void this.route());
     }
@@ -459,6 +520,7 @@ class App {
     this.title.textContent = '';
     this.loading.hidden = false;
     this.screen.hidden = true;
+    this.atList = false;
     this.shell.hidden = false;
     this.top.hidden = false;
     document.body.classList.add('drawing');
@@ -539,7 +601,11 @@ class App {
       return unwrap(await (signal ? q.abortSignal(signal) : q));
     })
       .then((rows) => applyServerSettings(rows?.[0]))
-      .catch(() => {});
+      .catch(() => {})
+      // Also when the read failed: the last row read is remembered.
+      .then(() => {
+        if (outdated()) this.retire();
+      });
   }
 
   /** Tells the database that this person has opened the drawing, for who is in charge. Failing is silent. */
@@ -845,6 +911,7 @@ class App {
   // ---------------------------------------------------------------- what the person sees
 
   private show(content: HTMLElement): void {
+    this.atList = false;
     this.again = null;
     this.shell.hidden = true;
     this.top.hidden = true;

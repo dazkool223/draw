@@ -14,20 +14,22 @@ const opened = (): boolean => (navigator as { standalone?: boolean }).standalone
 
 export const onHomeScreen = (): boolean => apple() && opened();
 
-let staying = false;
+let chosen = false;
 
-/** Whether to show the steps. Somebody who chose the browser is not asked again in this tab, also after a reload. */
-export function wantsSteps(): boolean {
+/** Whether this person chose the browser. They are not asked again in this tab, also after a reload. */
+export function staying(): boolean {
   try {
-    staying ||= sessionStorage.getItem(STAY_KEY) !== null;
+    chosen ||= sessionStorage.getItem(STAY_KEY) !== null;
   } catch {
     // Storage is blocked: the choice holds until the page is reloaded.
   }
-  return apple() && !opened() && !staying;
+  return chosen;
 }
 
-function stay(): void {
-  staying = true;
+export const wantsSteps = (): boolean => apple() && !opened() && !staying();
+
+export function stay(): void {
+  chosen = true;
   try {
     sessionStorage.setItem(STAY_KEY, '1');
   } catch {

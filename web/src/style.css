@@ -180,13 +180,15 @@ svg .bold { stroke-width: 4.5; }
 .doodle { display: block; width: 210px; max-width: 70%; height: auto; margin: 4px auto 8px; }
 
 /* Buttons and fields with a slightly uneven outline. */
-button.text, .page button:not(.ib, .link, .sheet), :is(#people, #clear) button:not(.ib) {
+button.text, .page button:not(.ib, .link, .sheet), .page a.button, :is(#people, #clear) button:not(.ib) {
   display: inline-flex; align-items: center; justify-content: center; gap: 9px; padding: 0 16px;
   border: 2px solid var(--line); border-radius: var(--uneven);
 }
-button.primary:not(.link), :is(#people, #clear) button.primary:not(.ib) { background: var(--pen); border-color: var(--pen); color: var(--on-pen); font-weight: 600; }
+button.primary:not(.link), .page a.button.primary, :is(#people, #clear) button.primary:not(.ib) { background: var(--pen); border-color: var(--pen); color: var(--on-pen); font-weight: 600; }
 :is(#people, #clear) button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); font-weight: 600; }
 .page button svg, :is(#people, #clear) button svg { width: 25px; height: 25px; flex: none; }
+.page a.button { min-height: 48px; color: inherit; text-decoration: none; }
+.page a.button.primary { color: var(--on-pen); }
 .page button.primary.ib { border-radius: var(--uneven); }
 
 .field { margin-bottom: 12px; }

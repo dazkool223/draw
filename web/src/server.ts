@@ -1,4 +1,5 @@
 import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
+import { inApp } from './bridge';
 import { SUPABASE_KEY, SUPABASE_URL } from './config';
 import { noteError } from './measure';
 import { answered, noAnswer } from './net';
@@ -152,7 +153,8 @@ export function say(e: unknown): string {
       : 'The test server is not answering. It may be paused: please tell the owner.';
   }
   if (kind === 'rate') return 'Too many requests at once. Please wait a moment and try again.';
-  if (kind === 'unauthorized') return 'You were signed out. Reload the page to sign in again.';
+  const restart = inApp() ? 'Close the app and open it' : 'Reload the page';
+  if (kind === 'unauthorized') return `You were signed out. ${restart} to sign in again.`;
   switch (code) {
     case 'too_many_drawings':
       return 'You can make at most 20 drawings.';
@@ -169,7 +171,7 @@ export function say(e: unknown): string {
     case 'not_found':
       return 'This drawing does not exist, or it is not yours to open.';
     case 'session_lost':
-      return 'The server no longer knows this sign-in. Reload the page to start again.';
+      return `The server no longer knows this sign-in. ${restart} to start again.`;
     default:
       return 'Something went wrong. Please try again.';
   }

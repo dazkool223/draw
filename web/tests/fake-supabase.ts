@@ -150,6 +150,8 @@ export class FakeSupabase {
     longest_replay_seconds: 15,
     picture_quiet_seconds: 5,
     picture_size: 512,
+    oldest_version: 1,
+    app_link: null,
   };
   /** The limits of the real functions; lowered by tests that would otherwise need thousands of strokes. */
   perMinute = 300;

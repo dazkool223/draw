@@ -1,3 +1,5 @@
+import { RELEASE } from './release';
+
 /** Starting values from the spec. The server's settings row replaces them when a drawing opens. */
 export const settings = {
   /** Points a stored stroke may hold before it splits. */
@@ -54,6 +56,13 @@ export const settings = {
 /** False when the settings row asks for no replay of missed strokes. */
 export let autoReplay = true;
 
+/** The oldest version the server still works with, and where to get the newest app. */
+export let oldest = 1;
+export let appLink: string | null = null;
+
+/** This page or app is older than the server allows. */
+export const outdated = (): boolean => RELEASE < oldest;
+
 // ?name=value overrides any of the above, so tests can force a split or a short replay.
 const fromUrl = new Set<string>();
 for (const [k, v] of new URLSearchParams(location.search)) {
@@ -75,8 +84,9 @@ const RANGES = {
   abandoned_line_seconds: [3, 60],
   people_drawing_at_once: [1, 5],
   place_idle_seconds: [10, 300],
+  oldest_version: [1, 10000],
 } as const;
-type Row = Partial<Record<keyof typeof RANGES, number>>;
+type Row = Partial<Record<keyof typeof RANGES, number>> & { app_link?: string };
 
 /** Keeps only the values that are whole numbers inside their allowed range. */
 function valid(raw: unknown): Row {
@@ -84,12 +94,16 @@ function valid(raw: unknown): Row {
   if (typeof raw !== 'object' || raw === null) return out;
   for (const [key, [lo, hi]] of Object.entries(RANGES)) {
     const v = (raw as Record<string, unknown>)[key];
-    if (typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi) out[key as keyof Row] = v;
+    if (typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi) out[key as keyof typeof RANGES] = v;
   }
+  const link = (raw as Record<string, unknown>).app_link;
+  if (typeof link === 'string' && /^https:\/\/[^\s"<>]{1,300}$/.test(link)) out.app_link = link;
   return out;
 }
 
 function apply(row: Row): void {
+  oldest = row.oldest_version ?? 1;
+  appLink = row.app_link ?? null;
   if (row.points_before_split !== undefined && !fromUrl.has('splitPoints')) settings.splitPoints = row.points_before_split;
   // 0 turns off automatic replay; the Replay button then keeps the built-in 15 s.
   if (row.longest_replay_seconds !== undefined) autoReplay = row.longest_replay_seconds > 0;

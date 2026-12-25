@@ -107,6 +107,15 @@ export function nicknameScreen(opts: { current?: string; intro?: string; submit:
   return page(...kids);
 }
 
+/** The app is too old. Its lines wait on the phone until it is updated. */
+export function updateScreen(link: string | null): HTMLElement {
+  return page(
+    h('h1', null, 'Please update'),
+    h('p', null, 'This version of the app is too old for the test server. Lines that were not sent yet are kept on this phone and sent after the update.'),
+    link ? h('div', { class: 'actions' }, h('a', { class: 'button primary', href: link }, 'Get the new version')) : h('p', null, 'Ask the owner for the new version.'),
+  );
+}
+
 /** What the measurements hold, in the words of the person they are about. */
 const RECORDED =
   'For this test the page records how fast lines appear, how long drawings take to open, and errors. With each it notes the page version, your type of phone and a random ID for this browser. It never records your nickname, drawing names or anything you draw. The owner sees the records, and they are deleted after 30 days.';

@@ -1,0 +1,29 @@
+{
+  "name": "drawing-app",
+  "private": true,
+  "version": "1.0.0",
+  "main": "index.ts",
+  "scripts": {
+    "canvas": "node scripts/canvas.mjs",
+    "eas-build-post-install": "npm --prefix ../web ci --ignore-scripts && npm run canvas",
+    "start": "npm run canvas && expo start",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/messages.test.ts",
+    "bundle": "npm run canvas && expo export --platform android"
+  },
+  "dependencies": {
+    "expo": "~58.1.5",
+    "expo-constants": "~58.0.16",
+    "expo-status-bar": "~58.0.6",
+    "expo-system-ui": "~58.0.7",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-webview": "14.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "~19.3.0",
+    "typescript": "~6.0.3"
+  }
+}

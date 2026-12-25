@@ -230,7 +230,8 @@ test.describe('errors', () => {
     await page.reload();
     await expect.poll(() => lost.hits).toBe(1);
     await expect.poll(() => fake.rpcCalls('draw_measure').length).toBeGreaterThan(1);
-    expect(errors()).toEqual(['draw_profiles 540']);
+    // The person and the settings are asked for together.
+    expect(errors().sort()).toEqual(['draw_profiles 540', 'draw_settings 540']);
     await expect.poll(() => page.evaluate(() => localStorage.getItem('draw.measured'))).toBeNull();
   });
 });

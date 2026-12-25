@@ -3,6 +3,7 @@
  * errors. An entry holds a kind and numbers, or for an error fixed words. Text that could hold
  * something a person wrote never comes in here, not even the message of an error.
  */
+import { inApp } from './bridge';
 import { newId } from './ids';
 import { settings } from './settings';
 
@@ -139,7 +140,7 @@ async function flush(): Promise<void> {
   const batch = queue.slice();
   const now = Date.now();
   const entries = batch.map(({ time, ...rest }) => ({ ...rest, ago: Math.max(0, now - time) }));
-  const done = await send({ version: VERSION, phone: phone(), device: device(), entries }).catch(() => false);
+  const done = await send({ version: (inApp() ? 'app-' : '') + VERSION, phone: phone(), device: device(), entries }).catch(() => false);
   sending = false;
   if (done) queue = queue.filter((e) => !batch.includes(e));
   keep();
