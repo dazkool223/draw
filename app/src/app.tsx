@@ -1,11 +1,15 @@
 import Constants from 'expo-constants';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, KeyboardAvoidingView, Linking, StyleSheet, useColorScheme } from 'react-native';
+import { AppState, BackHandler, KeyboardAvoidingView, Linking, StyleSheet, useColorScheme, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from 'react-native-webview';
 import canvas from './canvas.json';
+import { Chooser } from './chooser';
 import { forBrowser, isCanvas, placeIn, readMessage, script, type ToCanvas } from './messages';
+import { refreshOne, refreshWidgets } from './widget';
+import { choose, getKey, setKey } from './widget-data';
+import { chosen, widgetIn } from './widget-rules';
 
 const config = Constants.expoConfig!;
 /** The canvas's address. Its sign-in and unsent lines belong to it, and invite links are made with it. */
@@ -20,13 +24,20 @@ export function App() {
   const waiting = useRef<string | null>(null);
   /** Goes up to start the canvas again, as when Android has stopped it to save memory. */
   const [run, setRun] = useState(0);
+  /** The widget that is getting a drawing. */
+  const [widget, setWidget] = useState<number | null>(null);
+  const choosing = useRef(false);
+  choosing.current = widget !== null;
   const dark = useColorScheme() === 'dark';
 
   const tell = useCallback((message: ToCanvas) => web.current?.injectJavaScript(script(message)), []);
   const open = useCallback(
     (link: string | null | undefined) => {
+      const forWidget = widgetIn(link ?? null, config.scheme as string);
+      if (forWidget !== null) return setWidget(forWidget);
       const hash = placeIn(link ?? null, config.scheme as string);
       if (!hash) return;
+      setWidget(null);
       if (ready.current) tell({ type: 'open', hash });
       else waiting.current = hash;
     },
@@ -37,11 +48,19 @@ export function App() {
     void Linking.getInitialURL().then(open);
     const links = Linking.addEventListener('url', (e) => open(e.url));
     const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (choosing.current) {
+        setWidget(null);
+        return true;
+      }
       if (!ready.current) return false;
       tell({ type: 'back' });
       return true;
     });
+    // What friends drew while the app was open is on the home screen when this person gets there.
+    const state = AppState.addEventListener('change', (s) => s === 'background' && void refreshWidgets());
+    void refreshWidgets();
     return () => {
+      state.remove();
       links.remove();
       back.remove();
     };
@@ -54,9 +73,12 @@ export function App() {
 
   const heard = (text: string) => {
     const message = readMessage(text);
-    if (message === 'leave') BackHandler.exitApp();
-    if (message !== 'ready') return;
+    if (message?.type === 'leave') BackHandler.exitApp();
+    if (message?.type === 'picture') void refreshWidgets(message.canvas);
+    if (message?.type === 'key') void setKey(message.key).then(() => refreshWidgets(), () => {});
+    if (message?.type !== 'ready') return;
     ready.current = true;
+    void getKey().then((key) => !key && tell({ type: 'need-key' }));
     if (waiting.current) tell({ type: 'open', hash: waiting.current });
     waiting.current = null;
   };
@@ -95,6 +117,20 @@ export function App() {
           />
         </KeyboardAvoidingView>
       </SafeAreaView>
+      {widget !== null && (
+        <View style={StyleSheet.absoluteFill}>
+          <Chooser
+            close={() => setWidget(null)}
+            pick={async (id, name) => {
+              await choose(widget, chosen(id, name));
+              await refreshOne(widget);
+              setWidget(null);
+              // Back to the home screen, where the widget is.
+              BackHandler.exitApp();
+            }}
+          />
+        </View>
+      )}
     </SafeAreaProvider>
   );
 }

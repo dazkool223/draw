@@ -2,9 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { forBrowser, isCanvas, placeIn, readMessage, script } from '../src/messages.ts';
 
-test('only the two messages on the list are read', () => {
-  assert.equal(readMessage('{"type":"ready"}'), 'ready');
-  assert.equal(readMessage('{"type":"leave"}'), 'leave');
+const KEY = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+const CANVAS = '0b7e6f0e-1111-4222-8333-444455556666';
+
+test('only the messages on the list are read', () => {
+  for (const m of [{ type: 'ready' }, { type: 'leave' }, { type: 'key', key: KEY }, { type: 'picture', canvas: CANVAS }]) assert.deepEqual(readMessage(JSON.stringify(m)), m);
+  for (const m of [{ type: 'key' }, { type: 'key', key: KEY.toLowerCase() }, { type: 'key', key: 7 }, { type: 'picture', canvas: '../x' }, { type: 'picture' }])
+    assert.equal(readMessage(JSON.stringify(m)), null, JSON.stringify(m));
+  assert.deepEqual(readMessage('{"type":"ready","key":"x"}'), { type: 'ready' });
   for (const t of ['', 'ready', 'null', '7', '{}', '{"type":"open"}', '{"type":["ready"]}']) assert.equal(readMessage(t), null, t);
 });
 

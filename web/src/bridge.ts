@@ -3,14 +3,23 @@
  * ways carry a short fixed list of messages, and the app checks what it gets as well: app/src/bridge.ts.
  */
 
-/** ready: the page can take messages. leave: Back was pressed and there is nothing left to go back to. */
-type ToApp = 'ready' | 'leave';
+type ToApp =
+  /** The page can take messages. */
+  | { type: 'ready' }
+  /** Back was pressed and there is nothing left to go back to. */
+  | { type: 'leave' }
+  /** The key the app asked for, with which its widgets read this person's drawings. */
+  | { type: 'key'; key: string }
+  /** The server has a new picture of a drawing. */
+  | { type: 'picture'; canvas: string };
 
 export interface FromApp {
   /** The phone's Back button. */
   back(): void;
   /** A drawing or an invite to open, as the page's own hash. */
   open(hash: string): void;
+  /** The app has no key for its widgets. */
+  needKey(): void;
 }
 
 interface Shell {
@@ -23,8 +32,8 @@ export const inApp = (): boolean => typeof shell.ReactNativeWebView?.postMessage
 
 const PLACE = /^#\/(d|join)\/[0-9A-Za-z-]{1,40}$/;
 
-export function tellApp(type: ToApp): void {
-  if (inApp()) shell.ReactNativeWebView!.postMessage(JSON.stringify({ type }));
+export function tellApp(message: ToApp): void {
+  if (inApp()) shell.ReactNativeWebView!.postMessage(JSON.stringify(message));
 }
 
 export function listenToApp(on: FromApp): void {
@@ -32,7 +41,8 @@ export function listenToApp(on: FromApp): void {
   shell.fromApp = (message) => {
     const { type, hash } = (message ?? {}) as { type?: unknown; hash?: unknown };
     if (type === 'back') on.back();
+    else if (type === 'need-key') on.needKey();
     else if (type === 'open' && typeof hash === 'string' && PLACE.test(hash)) on.open(hash);
   };
-  tellApp('ready');
+  tellApp({ type: 'ready' });
 }

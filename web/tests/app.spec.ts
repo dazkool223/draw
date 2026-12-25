@@ -92,7 +92,7 @@ test.describe('messages with the app', () => {
   test('Back closes what is open, then goes to the list, then leaves', async ({ browser }, info) => {
     const page = await phone(browser, info, { app: true });
     await sky(page);
-    expect(await told(page)).toEqual(['ready']);
+    await expect.poll(() => told(page)).toEqual(['ready', 'key']);
     await page.getByRole('button', { name: 'People' }).click();
     await expect(page.locator('#people')).toBeVisible();
     await fromApp(page, { type: 'back' });
@@ -104,9 +104,9 @@ test.describe('messages with the app', () => {
     await drawingShown(page);
     await fromApp(page, { type: 'back' });
     await expect(list(page)).toBeVisible();
-    expect(await told(page)).toEqual(['ready']);
+    expect(await told(page)).toEqual(['ready', 'key']);
     await fromApp(page, { type: 'back' });
-    expect(await told(page)).toEqual(['ready', 'leave']);
+    expect(await told(page)).toEqual(['ready', 'key', 'leave']);
   });
 
   test('only a drawing or an invite can be opened, and nothing else is listened to', async ({ browser }, info) => {

@@ -161,6 +161,11 @@ export class FakeSupabase {
   measured = new Map<string, { version: string; phone: string; device: string; kind: string; ago: number; ms?: number; give_ms?: number; what?: string }>();
   /** The functions of ticket 14 are not there, as for a project whose migration is not applied. */
   withoutMeasuring = false;
+  /** The newest picture of each drawing, and the widget keys by person. */
+  pictures = new Map<string, { revision: number; png: string }>();
+  widgetKeys: Array<{ user: string; key: string }> = [];
+  /** The table and functions of ticket 17 are not there. */
+  withoutPictures = false;
   /** The space for everybody together is used up. */
   full = false;
   calls: Req[] = [];
@@ -760,6 +765,11 @@ export class FakeSupabase {
         if (!(q.get('select') ?? '*').split(',').every((c) => ['canvas_id', 'created_at', 'expires_at'].includes(c))) return { status: 403, body: { code: '42501', message: 'permission denied for table draw_invites' } };
         rows = [...this.invites].filter(([c]) => this.isCreator(c, user)).map(([c, i]) => ({ canvas_id: c, created_at: i.created_at, expires_at: i.expires_at }));
         break;
+      case 'draw_pictures':
+        if (this.withoutPictures) return { status: 404, body: { code: 'PGRST205', message: 'Could not find the table' } };
+        if ((q.get('select') ?? '*') !== 'revision') return { status: 403, body: { code: '42501', message: 'permission denied for table draw_pictures' } };
+        rows = [...this.pictures].filter(([c]) => this.member(c, user)).map(([c, p]) => ({ canvas_id: c, revision: p.revision }));
+        break;
       case 'draw_strokes':
         rows = this.strokes.filter((s) => this.member(s.canvas_id, user));
         break;
@@ -845,6 +855,15 @@ export class FakeSupabase {
       case 'draw_measure':
         if (this.withoutMeasuring) break;
         return this.measure(a);
+      case 'draw_publish_picture':
+        if (this.withoutPictures) break;
+        return this.publish(a, user);
+      case 'draw_new_widget_key': {
+        if (this.withoutPictures) break;
+        const key = Array.from({ length: 32 }, () => '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random() * 32)]).join('');
+        this.widgetKeys.push({ user, key });
+        return { status: 200, body: key, json: true };
+      }
       case 'draw_opened':
         return this.opened(a, user);
       case 'draw_take_place':
@@ -854,6 +873,17 @@ export class FakeSupabase {
         return { status: 204 };
     }
     return { status: 404, body: { code: 'PGRST202', message: `Could not find the function ${name}` } };
+  }
+
+  private publish(a: any, user: string): Reply {
+    if (!this.member(a.canvas, user)) return fail(404, 'not_found');
+    const png = Buffer.from(String(a.png), 'base64');
+    const size = Number(this.settings.picture_size);
+    if (png.toString('latin1', 1, 4) !== 'PNG' || png.readUInt32BE(16) !== size || png.readUInt32BE(20) !== size || png.length > 1048576) return fail(400, 'bad_picture');
+    if (!(a.revision >= 1 && a.revision <= this.canvases.get(a.canvas)!.revision)) return fail(400, 'bad_request');
+    const newer = a.revision > (this.pictures.get(a.canvas)?.revision ?? 0);
+    if (newer) this.pictures.set(a.canvas, { revision: a.revision, png: a.png });
+    return { status: 200, body: newer };
   }
 
   private measure(a: any): Reply {
@@ -869,7 +899,8 @@ export class FakeSupabase {
     return { status: 204 };
   }
 
-  private deleteCanvas(id: string): void {
+  deleteCanvas(id: string): void {
+    this.pictures.delete(id);
     this.canvases.delete(id);
     this.invites.delete(id);
     this.members = this.members.filter((m) => m.canvas_id !== id);

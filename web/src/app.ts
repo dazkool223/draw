@@ -17,6 +17,7 @@ import { offline, onOffline } from './net';
 import { Outbox, type Stored } from './outbox';
 import { Pace } from './pace';
 import { Peek } from './peek';
+import { Pictures, publish } from './picture';
 import { Place, type Answer } from './place';
 import { Here, hereText } from './presence';
 import { authed, db, isNetworkProblem, rpc, say, ServerError, unwrap } from './server';
@@ -110,6 +111,7 @@ class App {
   private live: Live | null = null;
   private here: Here | null = null;
   private place: Place | null = null;
+  private pictures: Pictures | null = null;
   private sender: LineSender | null = null;
   /** Lines started now wait to hear whether there is a place: nothing of them is sent or saved yet. */
   private waiting = false;
@@ -130,6 +132,8 @@ class App {
   /** This version is too old: nothing more is sent, and no drawing is opened. */
   private stale = false;
   private atList = false;
+  /** The app around the page has asked for a widget key and has not got one. */
+  private keyWanted = false;
 
   constructor(private editor: Editor) {}
 
@@ -189,6 +193,10 @@ class App {
     listenToApp({
       back: () => this.deviceBack(),
       open: (hash) => (location.hash = hash),
+      needKey: () => {
+        this.keyWanted = true;
+        void this.giveKey();
+      },
     });
     void this.enter();
   }
@@ -229,6 +237,7 @@ class App {
       // Before `me` is set, so no drawing is opened without the lines waiting for it.
       await this.restore(profile.id);
       this.me = profile.id;
+      void this.giveKey();
       this.measured();
       await this.route();
     } catch (e) {
@@ -270,13 +279,24 @@ class App {
     }
   }
 
+  /** Somebody who has not chosen a nickname yet has no drawings, so this waits until they have. */
+  private async giveKey(): Promise<void> {
+    if (!this.keyWanted || !this.me || this.stale) return;
+    this.keyWanted = false;
+    try {
+      tellApp({ type: 'key', key: String(await authed(() => rpc('draw_new_widget_key', {}))) });
+    } catch {
+      // The app asks again the next time it is opened.
+    }
+  }
+
   /** The phone's Back button in the app: closes what is open, then goes to the list, then leaves. */
   private deviceBack(): void {
     const panel = document.querySelector<HTMLDialogElement>('dialog[open]');
     if (panel) panel.close();
     else if (document.querySelector('#tray:not([hidden])')) this.editor.closeTray();
     else if (this.me && !this.stale && !this.atList) this.home();
-    else tellApp('leave');
+    else tellApp({ type: 'leave' });
   }
 
   /** Takes up every drawing's unsent lines of this person and sends them, whichever screen is open. */
@@ -330,6 +350,8 @@ class App {
               const { data, error } = await db().auth.signInAnonymously();
               if (error) throw authFailure(error);
               session = data.session;
+              // A key the app still has belongs to somebody else.
+              this.keyWanted = inApp();
             } else {
               // A sign-in from before may have left lines; a new one cannot have.
               await this.restore(session.user.id);
@@ -337,6 +359,7 @@ class App {
             await Promise.all([authed(() => rpc('draw_set_nickname', { nickname: name })), change ? null : this.readSettings()]);
             if (this.stale) return null;
             this.me = session!.user.id;
+            void this.giveKey();
             this.remember(this.me);
             this.measured();
             this.nickname = name;
@@ -505,8 +528,13 @@ class App {
           if (this.shown !== sync) return;
           this.place?.saved(sentAt);
           this.follower?.saved(stroke, position, revision, first, deleted);
+          this.pictures?.changed(true);
         },
-        onUndone: (_group, revision) => this.shown === sync && this.follower?.heard(revision),
+        onUndone: (_group, revision) => {
+          if (this.shown !== sync) return;
+          this.follower?.heard(revision);
+          this.pictures?.changed(true);
+        },
       });
       this.syncs.set(id, sync);
     }
@@ -570,6 +598,7 @@ class App {
       throw e;
     }
     this.ending = '';
+    if (this.shown === sync) this.pictures?.drop();
     this.forget(sync);
     this.confirmation = how === 'leave' ? `You left "${sync.name}".` : `"${sync.name}" was deleted.`;
     if (this.shown === sync) this.home();
@@ -584,6 +613,7 @@ class App {
   /** The open drawing was deleted, or this person was removed from it. */
   private closed(sync: Sync): void {
     if (this.shown !== sync || this.ending === sync.canvas) return;
+    this.pictures?.drop();
     this.forget(sync);
     this.visit++;
     this.leave();
@@ -623,7 +653,11 @@ class App {
       seen: () => this.follower?.revision ?? 0,
       linesSaved: () => this.linesSaved(sync),
       // What shows on the canvas comes from the usual catch-up, as for anybody else's change.
-      changed: (revision) => this.shown === sync && this.follower?.heard(revision),
+      changed: (revision) => {
+        if (this.shown !== sync) return;
+        this.follower?.heard(revision);
+        this.pictures?.changed(true);
+      },
     });
   }
 
@@ -726,6 +760,14 @@ class App {
       },
     });
     this.follower = follower;
+    this.pictures = new Pictures(id, {
+      strokes: () => this.editor.doc.strokes,
+      revision: () => follower.revision,
+      busy: () => this.editor.view.drawing || sync.unsaved || follower.behind,
+      published: () => tellApp({ type: 'picture', canvas: id }),
+    });
+    // The last person to draw may have gone before a picture was made.
+    if (read.revision > 0) this.pictures.changed(false);
     this.absence = absence;
     absence.open();
     this.here = here;
@@ -779,6 +821,7 @@ class App {
 
   /** Rows the database sent: lines to show and lines taken back. Lines this person took back here stay off. */
   private apply(sync: Sync, rows: Row[]): void {
+    if (rows.some((r) => r.author_id !== this.me)) this.pictures?.changed(false);
     const put: Stroke[] = [];
     const remove: string[] = [];
     // A clear turns the old page over, so it is copied before the lines go.
@@ -864,8 +907,11 @@ class App {
 
   /** Stops showing the drawing. A line being drawn is dropped, so it can never land in the next drawing. */
   private leave(): void {
+    const owed = this.pictures?.stop() ? this.shown : null;
+    this.pictures = null;
     // Nothing drawn is lost by leaving: lines still waiting for a place are saved.
     this.shown?.release();
+    if (owed) void this.pictureLater(owed);
     this.place?.leave();
     this.place = this.sender = null;
     this.waiting = false;
@@ -895,6 +941,21 @@ class App {
     document.body.classList.remove('drawing');
     document.title = 'Doodly';
     this.saving();
+  }
+
+  /** The drawing was left before its last line or undo was saved. Once it is, the picture is made from what the server has. */
+  private async pictureLater(sync: Sync): Promise<void> {
+    const until = performance.now() + settings.requestTimeoutMs;
+    while (sync.unsaved && performance.now() < until) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (sync.unsaved || this.stale || this.shown === sync || this.syncs.get(sync.canvas) !== sync) return;
+    try {
+      const read = await authed(() => loadDrawing(sync.canvas, this.me, new AbortController().signal));
+      if (!read) return;
+      await publish(sync.canvas, read.revision, read.strokes);
+      tellApp({ type: 'picture', canvas: sync.canvas });
+    } catch {
+      // The next person to open the drawing makes it.
+    }
   }
 
   private refused(sync: Sync, group: string, code: string): void {

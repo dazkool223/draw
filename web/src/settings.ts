@@ -47,6 +47,9 @@ export const settings = {
   placeWaitMs: 3000,
   /** A slowed phone doubles its rate again after each such stretch without being cut off. */
   slowStepMs: 60000,
+  /** The widgets' picture is sent after this long without a change, and is this many pixels wide and high. */
+  pictureQuietMs: 5000,
+  pictureSize: 512,
   /** One line in this many is measured. */
   measureOneIn: 10,
   /** How long measurements wait to be sent together. */
@@ -85,6 +88,8 @@ const RANGES = {
   people_drawing_at_once: [1, 5],
   place_idle_seconds: [10, 300],
   oldest_version: [1, 10000],
+  picture_quiet_seconds: [1, 60],
+  picture_size: [256, 1024],
 } as const;
 type Row = Partial<Record<keyof typeof RANGES, number>> & { app_link?: string };
 
@@ -113,6 +118,8 @@ function apply(row: Row): void {
   if (row.smoothing_delay_ms !== undefined && !fromUrl.has('smoothingDelayMs')) settings.smoothingDelayMs = row.smoothing_delay_ms;
   if (row.abandoned_line_seconds !== undefined && !fromUrl.has('abandonedMs')) settings.abandonedMs = row.abandoned_line_seconds * 1000;
   if (row.people_drawing_at_once !== undefined && !fromUrl.has('peopleAtOnce')) settings.peopleAtOnce = row.people_drawing_at_once;
+  if (row.picture_quiet_seconds !== undefined && !fromUrl.has('pictureQuietMs')) settings.pictureQuietMs = row.picture_quiet_seconds * 1000;
+  if (row.picture_size !== undefined && !fromUrl.has('pictureSize')) settings.pictureSize = row.picture_size;
   if (row.place_idle_seconds !== undefined && !fromUrl.has('placeIdleMs')) settings.placeIdleMs = row.place_idle_seconds * 1000;
 }
 

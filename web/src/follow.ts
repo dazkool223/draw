@@ -77,6 +77,11 @@ export class Follower {
     if (!document.hidden) this.check();
   };
 
+  /** Changes are known of that are not on the canvas yet. */
+  get behind(): boolean {
+    return this.target > this.revision || this.reloadWanted || this.recent !== null;
+  }
+
   /** A message from the channel. Anything but a whole revision above ours is ignored. */
   announce(message: unknown): void {
     const n = typeof message === 'object' && message !== null ? (message as { revision?: unknown }).revision : undefined;

@@ -3,14 +3,17 @@
  * these rules in web/src/bridge.ts.
  */
 
-export type FromCanvas = 'ready' | 'leave';
-export type ToCanvas = { type: 'back' } | { type: 'open'; hash: string };
+export type FromCanvas = { type: 'ready' } | { type: 'leave' } | { type: 'key'; key: string } | { type: 'picture'; canvas: string };
+export type ToCanvas = { type: 'back' } | { type: 'need-key' } | { type: 'open'; hash: string };
 
 /** A message from the canvas, or null when it is not on the list. */
 export function readMessage(text: string): FromCanvas | null {
   try {
-    const type: unknown = JSON.parse(text)?.type;
-    return type === 'ready' || type === 'leave' ? type : null;
+    const { type, key, canvas } = (JSON.parse(text) ?? {}) as Record<string, unknown>;
+    if (type === 'ready' || type === 'leave') return { type };
+    if (type === 'key' && typeof key === 'string' && /^[2-9A-HJ-NP-Z]{32}$/.test(key)) return { type, key };
+    if (type === 'picture' && typeof canvas === 'string' && /^[0-9a-f-]{36}$/.test(canvas)) return { type, canvas };
+    return null;
   } catch {
     return null;
   }
