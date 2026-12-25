@@ -23,7 +23,7 @@ npm run typecheck; npm test; npm run bundle
 npm run apk
 ```
 
-The app is then in `app/dist/doodly.apk`. It needs Java 21 and these Android tools in `C:\Users\<you>\Android\Sdk`: `platform-tools`, `platforms;android-37.0`, `build-tools;37.0.0`, `ndk;27.1.12297006` and `cmake;3.22.1`.
+The app is then in `app/dist/doodly.apk`. It needs Java 21 and these Android tools in `C:\Users\<you>\Android\Sdk`: `platform-tools`, `platforms;android-37.0`, `build-tools;37.0.0`, `ndk;27.1.12297006` and `cmake;3.31.6`.
 
 **Back up the folder `C:\Users\<you>\.doodly`.** It holds the signing key and its password. Android only installs a new version over the old one when both have the same key. Without it every friend has to remove the app first, and loses their sign-in and unsent lines. Never put the folder in this project.
 
