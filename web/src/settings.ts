@@ -45,6 +45,10 @@ export const settings = {
   placeWaitMs: 3000,
   /** A slowed phone doubles its rate again after each such stretch without being cut off. */
   slowStepMs: 60000,
+  /** One line in this many is measured. */
+  measureOneIn: 10,
+  /** How long measurements wait to be sent together. */
+  measureSendMs: 10000,
 };
 
 /** False when the settings row asks for no replay of missed strokes. */

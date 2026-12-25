@@ -155,6 +155,10 @@ export class FakeSupabase {
   perMinute = 300;
   maxStrokes = 10000;
   anonymousDisabled = false;
+  /** What draw_measure took, by entry id, with what came with it. */
+  measured = new Map<string, { version: string; phone: string; device: string; kind: string; ago: number; ms?: number; give_ms?: number; what?: string }>();
+  /** The functions of ticket 14 are not there, as for a project whose migration is not applied. */
+  withoutMeasuring = false;
   /** The space for everybody together is used up. */
   full = false;
   calls: Req[] = [];
@@ -833,6 +837,12 @@ export class FakeSupabase {
         if (!this.isCreator(a.canvas, user)) return fail(404, 'not_found');
         this.deleteCanvas(a.canvas);
         return { status: 204 };
+      case 'draw_clock':
+        if (this.withoutMeasuring) break;
+        return { status: 200, body: Date.now() };
+      case 'draw_measure':
+        if (this.withoutMeasuring) break;
+        return this.measure(a);
       case 'draw_opened':
         return this.opened(a, user);
       case 'draw_take_place':
@@ -840,9 +850,21 @@ export class FakeSupabase {
       case 'draw_leave_place':
         this.places = this.places.filter((p) => !(p.canvas_id === a.canvas && p.user_id === user));
         return { status: 204 };
-      default:
-        return { status: 404, body: { message: `no function ${name}` } };
     }
+    return { status: 404, body: { code: 'PGRST202', message: `Could not find the function ${name}` } };
+  }
+
+  private measure(a: any): Reply {
+    const { version, phone, device, entries } = a;
+    const whole = (v: unknown, hi: number) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= hi;
+    const good = (e: any) =>
+      Object.keys(e).every((k) => ['id', 'ago', 'kind', 'ms', 'give_ms', 'what'].includes(k)) && typeof e.id === 'string' && whole(e.ago, Number.MAX_SAFE_INTEGER) &&
+      (e.kind === 'line' ? whole(e.ms, 600000) && whole(e.give_ms, 120000) && e.what === undefined
+      : e.kind === 'open' ? whole(e.ms, 600000) && e.give_ms === undefined && e.what === undefined
+      : e.kind === 'error' && e.ms === undefined && /^[0-9A-Za-z_:. ]{1,80}$/.test(e.what));
+    if (!/^[0-9A-Za-z.-]{1,40}$/.test(version) || !['iphone', 'ipad', 'android', 'computer'].includes(phone) || !device || !Array.isArray(entries) || entries.length > 50 || !entries.every(good)) return fail(400, 'bad_request');
+    for (const { id, ...e } of entries) if (!this.measured.has(id)) this.measured.set(id, { version, phone, device, ...e });
+    return { status: 204 };
   }
 
   private deleteCanvas(id: string): void {

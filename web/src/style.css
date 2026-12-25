@@ -257,13 +257,16 @@ body.drawing #notice { top: calc(var(--safe-t) + 62px); }
 /* ---------------------------------------------------------------- invites and approval codes */
 
 .code { margin: 20px 0 0; padding: 0; border: 0; }
-details.code summary {
+details:is(.code, .recorded) summary {
   min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; touch-action: manipulation;
   list-style: none; text-decoration: underline; text-underline-offset: 3px; width: max-content; max-width: 100%;
 }
-details.code summary::-webkit-details-marker { display: none; }
+details:is(.code, .recorded) summary::-webkit-details-marker { display: none; }
 details.code summary svg { width: 25px; height: 25px; flex: none; }
 details.code[open] summary { margin-bottom: 8px; }
+.page p.recorded { margin-top: 20px; }
+details.recorded { margin-top: 20px; }
+details.recorded summary { font-size: 14px; color: var(--soft); }
 .confirmation { color: var(--pen); font-weight: 600; }
 .limit { padding: 12px 16px; background: var(--sheet); border: 2px solid var(--line); border-radius: var(--uneven); }
 .limit .doodle { width: 130px; }

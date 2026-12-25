@@ -1,5 +1,6 @@
 import type { Stroke } from './document';
 import { EVERY_MS, MAX_LINE_MS, MESSAGE_POINTS, type LineMessage } from './line-message';
+import type { Moment } from './clock';
 import { settings } from './settings';
 
 /** What the canvas tells about the line under the finger, as it grows. */
@@ -25,6 +26,8 @@ export class LineSender implements LineHooks {
   private pending: number[] = [];
   /** Where the first waiting point comes in the line. */
   private n = 0;
+  /** When the line began, if it is one that is measured. */
+  private began: Moment | null = null;
   private timer = 0;
   /** The ms between ticks of the timer. */
   private period = 0;
@@ -40,8 +43,9 @@ export class LineSender implements LineHooks {
     private rate: () => number = () => settings.updatesPerSecond,
   ) {}
 
-  start({ id, kind, colour, width }: Stroke): void {
+  start({ id, kind, colour, width }: Stroke, began: Moment | null = null): void {
     this.abort();
+    this.began = began;
     this.head = { id, kind, colour, width };
     this.n = 0;
     // The first message waits a whole interval too: its arrival sets how far behind the other phone plays.
@@ -118,7 +122,7 @@ export class LineSender implements LineHooks {
   private flush(end?: LineMessage['end']): void {
     const points = this.pending.splice(0, MESSAGE_POINTS * 3);
     const every = Math.min(EVERY_MS[1], Math.max(EVERY_MS[0], Math.round(1000 / this.rate())));
-    const message = { ...this.head!, n: this.n, points, every, ...(end && { end }) };
+    const message = { ...this.head!, n: this.n, points, every, ...(this.n === 0 && this.began), ...(end && { end }) };
     if (this.holding) this.parked.push(message);
     else this.send(message);
     this.n += points.length / 3;

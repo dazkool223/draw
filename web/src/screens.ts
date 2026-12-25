@@ -98,7 +98,7 @@ export function messageScreen(title: string, text: string, actions: Array<[label
 export function nicknameScreen(opts: { current?: string; intro?: string; submit: Submit; cancel?: () => void }): HTMLElement {
   const first = opts.current === undefined;
   const form = nameForm('Nickname', 'nickname', 'Your friends will see this. It does not need to be your real name.', first ? 'Continue' : 'Save', opts.submit, opts.current ?? '');
-  const kids: Kid[] = [...(first ? [doodle('welcome')] : []), h('h1', null, first ? 'Choose a nickname' : 'Change nickname'), ...(opts.intro ? [h('p', null, opts.intro)] : []), form];
+  const kids: Kid[] = [...(first ? [doodle('welcome')] : []), h('h1', null, first ? 'Choose a nickname' : 'Change nickname'), ...(opts.intro ? [h('p', null, opts.intro)] : []), form, ...(first ? [h('p', { class: 'hint recorded' }, RECORDED)] : [])];
   if (opts.cancel) {
     const cancel = h('button', { type: 'button' }, 'Cancel');
     cancel.addEventListener('click', opts.cancel);
@@ -106,6 +106,10 @@ export function nicknameScreen(opts: { current?: string; intro?: string; submit:
   }
   return page(...kids);
 }
+
+/** What the measurements hold, in the words of the person they are about. */
+const RECORDED =
+  'For this test the page records how fast lines appear, how long drawings take to open, and errors. With each it notes the page version, your type of phone and a random ID for this browser. It never records your nickname, drawing names or anything you draw. The owner sees the records, and they are deleted after 30 days.';
 
 /** The database enforces this; here it only decides what the list says. */
 const MAX_DRAWINGS = 20;
@@ -165,6 +169,8 @@ export function listScreen(opts: {
     ...(opts.approved ? [] : [code]),
     opts.drawings.length ? list : empty,
     ...(opts.approved ? [code] : []),
+    // People who chose their nickname before this was recorded find it here.
+    h('details', { class: 'recorded' }, h('summary', null, 'What this test records'), h('p', { class: 'hint' }, RECORDED)),
   );
   // Once the list is on the page its sheets settle into place.
   queueMicrotask(() => stagger(opts.drawings.length ? list.children : empty.children, 40, { opacity: 0, translate: '0 18px', rotate: '-1.5deg' }));

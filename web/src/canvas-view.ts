@@ -1,4 +1,5 @@
 import { Bake } from './bake';
+import type { Moment } from './clock';
 import { CANVAS_UNITS, Document, type DocChange, type Stroke } from './document';
 import { clampUnit, drawStroke } from './ink';
 import { newId } from './ids';
@@ -29,6 +30,8 @@ export interface ViewOptions {
   onInterrupt: () => void;
   /** Told about the line under the finger as it grows. */
   line: LineHooks;
+  /** Another person's line that is measured, begun at this moment, has just appeared. */
+  onAppeared: (began: Moment) => void;
 }
 
 // The paper is solid white, so an eraser stroke is a white stroke: the live preview over the cache
@@ -114,6 +117,7 @@ export class CanvasView {
     this.lines = new LiveLines(host, this.live, {
       saved: (id) => this.doc.strokes.filter((s) => s.group === id).length,
       canRelease: () => !this.replayer.active,
+      appeared: (began) => this.opts.onAppeared(began),
       // The same step that drops the preview paints the saved strokes, so there is no frame with neither.
       release: (id) => this.merged(this.doc.strokes.filter((s) => s.group === id), []),
     });

@@ -1,6 +1,7 @@
 import type { AuthError, Session } from '@supabase/supabase-js';
 import { Absence } from './absence';
 import { Arriving } from './arriving';
+import { keepClock, serverNow, type Moment } from './clock';
 import type { Stroke } from './document';
 import type { Editor } from './editor';
 import { Follower } from './follow';
@@ -9,6 +10,7 @@ import { readLine } from './line-message';
 import { LineSender } from './line-sender';
 import { Live } from './live';
 import { lastPosition } from './missed';
+import { noteError, noteLine, noteOpening, sendMeasurements, startMeasuring, stopwatch } from './measure';
 import { arrest, move } from './motion';
 import { offline, onOffline } from './net';
 import { Outbox, type Stored } from './outbox';
@@ -41,6 +43,11 @@ const PROBLEMS: Record<Problem, ServerError> = {
   rate: new ServerError('rate', ''),
   'signed-out': new ServerError('unauthorized', ''),
 };
+
+/** A delay beyond this is a clock gone wrong and not a slow line. */
+const MAX_DELAY_MS = 60000;
+
+const MAX_LANDED = 50;
 
 const NUMBERS = ['One', 'Two', 'Three', 'Four', 'Five'];
 
@@ -75,6 +82,8 @@ class App {
   private peek = new Peek(byId<HTMLButtonElement>('peek'));
   /** Other people's lines that are on their way now. */
   private arriving = new Arriving(() => this.showHere());
+  /** When friends' lines were first here as saved lines, by group. */
+  private landed = new Map<string, Moment>();
   /** Who was here at the last look. */
   private present: string[] = [];
 
@@ -119,12 +128,14 @@ class App {
 
   start(): void {
     applyCachedSettings();
+    startMeasuring();
     this.editor.hooks.onStroke = (s) => this.shown?.save(s, this.waiting);
     this.editor.hooks.onUndo = (g) => {
       this.sender?.drop(g);
       this.shown?.undo(g);
     };
     this.editor.hooks.onInterrupt = () => this.absence?.interrupt();
+    this.editor.hooks.onAppeared = (began) => this.appeared(began, serverNow());
     this.editor.doc.onChange(() => this.absence?.changed());
     this.editor.addClear((opener) => this.openClear(opener));
     byId('back').addEventListener('click', () => this.back());
@@ -205,6 +216,7 @@ class App {
       // Before `me` is set, so no drawing is opened without the lines waiting for it.
       await this.restore(profile.id);
       this.me = profile.id;
+      this.measured();
       await this.route();
     } catch (e) {
       this.fail(e, () => void this.enter());
@@ -219,6 +231,16 @@ class App {
       for (const i of items) drawings.set(i.canvas, [...(drawings.get(i.canvas) ?? []), i]);
       for (const [canvas, kept] of drawings) this.syncFor(canvas, kept[0].name, user).restore(kept);
     }));
+  }
+
+  /** What was measured may be sent now. A server that does not take it is not asked again with the same. */
+  private measured(): void {
+    sendMeasurements((body) =>
+      authed(() => rpc('draw_measure', body)).then(
+        () => true,
+        (e) => e instanceof ServerError && e.kind === 'refused' && e.code !== 'session_lost',
+      ),
+    );
   }
 
   private remember(user: string): void {
@@ -258,6 +280,7 @@ class App {
             await authed(() => rpc('draw_set_nickname', { nickname: name }));
             this.me = session!.user.id;
             this.remember(this.me);
+            this.measured();
             this.nickname = name;
             void this.route();
             return null;
@@ -393,6 +416,22 @@ class App {
 
   // ---------------------------------------------------------------- the drawing
 
+  /** A line begun at one moment showed here at another. */
+  private appeared(began: Moment, shown: Moment | null): void {
+    if (!shown) return;
+    const [ms, give] = [shown.at - began.at, shown.give + began.give];
+    // Two estimates can put it a little before it was drawn.
+    if (ms >= -give && ms <= MAX_DELAY_MS) noteLine(Math.max(0, ms), give);
+  }
+
+  /** Remembers when friends' saved lines came onto the canvas, for those whose live messages are later still. */
+  private land(strokes: Stroke[]): void {
+    const now = serverNow();
+    if (!now || document.hidden) return;
+    for (const s of strokes) if (s.author !== this.me && !this.landed.has(s.group)) this.landed.set(s.group, now);
+    for (const g of [...this.landed.keys()].slice(0, -MAX_LANDED)) this.landed.delete(g);
+  }
+
   private syncFor(id: string, name: string, user = this.me): Sync {
     let sync = this.syncs.get(id);
     // A restored queue knows the name from the last visit.
@@ -416,6 +455,7 @@ class App {
   private async openDrawing(id: string, visit: number): Promise<void> {
     this.leave();
     const ctl = (this.opening = new AbortController());
+    const took = stopwatch();
     this.title.textContent = '';
     this.loading.hidden = false;
     this.screen.hidden = true;
@@ -444,6 +484,8 @@ class App {
       this.follow(sync, loaded, asked);
       this.opened(id);
       this.loading.hidden = true;
+      const ms = took();
+      if (ms !== null) noteOpening(ms);
       this.turnPage();
       this.saving();
     } catch (e) {
@@ -589,6 +631,9 @@ class App {
         const line = readLine(message);
         if (!line) return;
         const playing = this.editor.view.playLine(line);
+        // The saved line overtook its own live messages. Left out, the slowest lines would be missing.
+        const landed = playing || line.n > 0 || line.at === undefined ? null : this.landed.get(line.id);
+        if (landed) this.appeared({ at: line.at!, give: line.give! }, landed);
         if (line.end) this.arriving.done(line.id);
         else if (playing) this.arriving.heard(line.id);
       },
@@ -604,9 +649,15 @@ class App {
         }
       },
       present: (keys) => here.setKeys(keys),
-      cut: () => this.pace.cut(),
+      cut: () => {
+        noteError('live too_many');
+        this.pace.cut();
+      },
       // Probes the server, so a quiet phone learns whether it is still connected.
-      lost: () => follower.check(),
+      lost: () => {
+        noteError('live lost');
+        follower.check();
+      },
     });
     this.follower = follower;
     this.absence = absence;
@@ -626,7 +677,8 @@ class App {
         // Asked for every line, also while waiting, so the wait is for the request now on its way.
         if (place.claim()) this.waiting = true;
         if (this.waiting) sender.hold();
-        sender.start(line);
+        void keepClock();
+        sender.start(line, Math.random() * settings.measureOneIn < 1 ? serverNow() : null);
       },
       point: (x, y, t) => {
         place.keep();
@@ -676,6 +728,7 @@ class App {
       if (s && !sync.isGone(s.group)) put.push(s);
     }
     this.editor.doc.merge({ put, remove });
+    this.land(put);
     const left = new Set(this.editor.doc.strokes.map((s) => s.group));
     for (const r of rows) {
       // A line saved partly after a clear stays, with its place in the undo list.
@@ -716,6 +769,8 @@ class App {
 
   private showHere(): void {
     const others = this.here?.others ?? [];
+    // Both ends of a measured line need it, so it is asked for as soon as there is somebody to draw with.
+    if (others.length) void keepClock();
     // The line of somebody who has left must not pass to whoever stayed; one still coming is heard again at once.
     if (this.present.some((id) => !others.some((p) => p.id === id))) this.arriving.clear();
     this.present = others.map((p) => p.id);
@@ -757,6 +812,7 @@ class App {
     this.absence?.stop();
     this.absence = null;
     this.arriving.clear();
+    this.landed.clear();
     this.present = [];
     this.peek.reset();
     this.hereLine.textContent = '';

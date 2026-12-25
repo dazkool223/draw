@@ -1,5 +1,6 @@
 import { Document, type Stroke } from './document';
 import { CanvasView } from './canvas-view';
+import type { Moment } from './clock';
 import { move, setInking } from './motion';
 import type { LineHooks } from './line-sender';
 import { buildToolbar, type Toolbar, type ToolState } from './toolbar';
@@ -16,6 +17,8 @@ export interface EditorHooks {
   line?: LineHooks;
   /** The person drew, or used a button that shows the whole drawing. */
   onInterrupt?: () => void;
+  /** Another person's line that is measured has appeared. */
+  onAppeared?: (began: Moment) => void;
 }
 
 export interface Editor {
@@ -62,6 +65,7 @@ export function mountEditor(): Editor {
       end: (x, y, parts) => hooks.line?.end(x, y, parts),
       abort: () => hooks.line?.abort(),
     },
+    onAppeared: (began) => hooks.onAppeared?.(began),
   });
 
   const toolbar = buildToolbar(

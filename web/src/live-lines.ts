@@ -1,6 +1,7 @@
 import { Bake } from './bake';
 import type { Stroke } from './document';
 import type { LineMessage } from './line-message';
+import type { Moment } from './clock';
 import { settings } from './settings';
 
 /** What playing needs from the canvas around it. */
@@ -11,6 +12,8 @@ export interface LinesHost {
   canRelease(): boolean;
   /** The line is no longer held: its saved strokes are to be painted now, before the screen is next shown. */
   release(id: string): void;
+  /** A line that is measured, and that began at this moment, is on the screen for the first time. */
+  appeared(began: Moment): void;
 }
 
 interface Line {
@@ -35,6 +38,8 @@ interface Line {
   saved: number;
   /** Given up on for now, after a long silence. */
   hidden: boolean;
+  /** When a measured line began, until it has been seen. */
+  began: Moment | null;
   bake: Bake;
 }
 
@@ -182,6 +187,8 @@ export class LiveLines {
       parts: 0,
       saved: 0,
       hidden: false,
+      // Only from its very start, and not while nobody is looking.
+      began: m.n === 0 && m.at !== undefined && !document.hidden ? { at: m.at, give: m.give ?? 0 } : null,
       bake: new Bake(),
     };
     this.lines.set(m.id, line);
@@ -219,7 +226,10 @@ export class LiveLines {
 
   /** After being away there is no point in watching what is already over. */
   private visible = (): void => {
-    if (document.hidden) return;
+    if (document.hidden) {
+      for (const l of this.lines.values()) l.began = null;
+      return;
+    }
     const now = performance.now();
     for (const l of this.lines.values()) {
       const finished = l.ended || l.saved > 0;
@@ -250,6 +260,8 @@ export class LiveLines {
           if (this.host.canRelease()) {
             this.forget(id);
             this.host.release(id);
+            // A dot can be saved before it was ever played.
+            this.seen(l);
             continue;
           }
           l.hidden = false;
@@ -264,6 +276,12 @@ export class LiveLines {
     else if (wake < Infinity) this.timer = window.setTimeout(this.step, wake - now + 1);
   };
 
+  private seen(l: Line): void {
+    if (!l.began) return;
+    this.host.appeared(l.began);
+    l.began = null;
+  }
+
   /** The lines in the order they arrived, each up to its playhead. */
   private paint(): void {
     const now = performance.now();
@@ -271,6 +289,7 @@ export class LiveLines {
     for (const l of this.lines.values()) {
       const p = l.stroke.points;
       if (l.hidden || now < l.start) continue;
+      this.seen(l);
       const n = p.length / 3;
       while (l.cursor + 1 < n && p[(l.cursor + 1) * 3 + 2] <= l.head) l.cursor++;
       const i = l.cursor * 3;

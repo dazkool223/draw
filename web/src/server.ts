@@ -1,5 +1,6 @@
 import { createClient, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 import { SUPABASE_KEY, SUPABASE_URL } from './config';
+import { noteError } from './measure';
 import { answered, noAnswer } from './net';
 import { settings } from './settings';
 
@@ -13,6 +14,23 @@ export type Kind = 'unreachable' | 'rate' | 'unauthorized' | 'refused';
 export class ServerError extends Error {
   constructor(readonly kind: Kind, /** The server's fixed word, such as bad_stroke. */ readonly code: string) {
     super(code);
+  }
+}
+
+/** The last word of the address, such as draw_save_stroke. What follows it, which holds ids, is left out. */
+function noteFailure(input: RequestInfo | URL, how: string, word = ''): void {
+  const name = new URL(input instanceof Request ? input.url : input).pathname.split('/').pop() ?? '';
+  // Failing to measure is not worth measuring.
+  if (name !== 'draw_clock' && name !== 'draw_measure') noteError(name, how, ...(word ? [word] : []));
+}
+
+/** The server's fixed word for a refusal, such as bad_stroke. A sentence is not passed on, as it may quote what was sent. */
+function refusal(body: ArrayBuffer): string {
+  try {
+    const { message, error_code, code } = JSON.parse(new TextDecoder().decode(body)) as Record<string, unknown>;
+    return [message, error_code, code].find((w): w is string => typeof w === 'string' && /^\w{1,40}$/.test(w)) ?? '';
+  } catch {
+    return '';
   }
 }
 
@@ -33,15 +51,19 @@ async function timedFetch(input: RequestInfo | URL, init?: RequestInit): Promise
     const res = await fetch(input, { ...init, signal: ctl.signal });
     if (res.status >= 500) {
       answered();
+      noteFailure(input, String(res.status));
       return unreachable();
     }
     // Read in full here, so the time limit also covers a reply that stops half-way.
     const body = await res.arrayBuffer();
     answered();
+    // A 401 is a sign-in that ran out, which is refreshed as a matter of course.
+    if (res.status >= 400 && res.status !== 401) noteFailure(input, String(res.status), refusal(body));
     return new Response(body.byteLength ? body : null, { status: res.status, statusText: res.statusText, headers: res.headers });
   } catch (e) {
     if (caller?.aborted) throw e;
     noAnswer(sentAt);
+    noteFailure(input, ctl.signal.aborted ? 'timeout' : 'no_answer');
     return unreachable();
   } finally {
     clearTimeout(timer);
