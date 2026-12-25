@@ -19,7 +19,7 @@ npm run typecheck; npm test; npm run bundle
 
 ## First version (the owner)
 
-1. Fill in `identity.json`. The id looks like `com.yourname.drawing`, with only small letters, digits and dots. The page is the live address, with `https://` and a `/` at the end.
+1. Fill in `page` in `identity.json`: the live address, with `https://` and a `/` at the end. The name and id are there already.
 2. Make a free account on expo.dev.
 3. In `app/`, run each of these. The second asks to make a project and gives a line with its id to add to `app.config.ts`. The third asks to make a signing key: say yes, and let Expo keep it. Every later version needs the same key.
 
@@ -37,7 +37,7 @@ npm run typecheck; npm test; npm run bundle
 
 4. Open the link it gives on an Android phone and try the list below.
 5. Expo's download seems to stop working after about 30 days. Download the `.apk` and keep it somewhere with a lasting `https` address.
-6. Put the id and that address in `web/index.html`, as `<meta name="android-app" content="com.yourname.drawing https://…">`, and in the database: `update draw_settings set app_link = 'https://…' where id;`. Android friends who open an invite are then offered the app.
+6. Put the id and that address in `web/index.html`, as `<meta name="android-app" content="app.doodly.friends https://…">`, and in the database: `update draw_settings set app_link = 'https://…' where id;`. Android friends who open an invite are then offered the app.
 
 ## Try on a real phone
 
