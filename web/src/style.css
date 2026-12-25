@@ -1,15 +1,11 @@
-/* ======================================================================================
-   HANDWRITING FONT. Titles and short labels ask for "Kalam" 700 and fall back to the phone's
-   own font. To add it: save the file as src/kalam-700.woff2 and take the comment marks off
-   the rule below; the build puts it inside the one HTML file. The range is Latin only, so that
-   names in other scripts, such as Hindi, use the phone's own font.
-
+/* Handwriting for titles and short labels: Kalam 700, by the Indian Type Foundry, under the SIL Open
+   Font License 1.1. The build puts it inside the one HTML file. The range is Latin only, so that
+   names in other scripts, such as Hindi, use the phone's own font. */
 @font-face {
   font-family: Kalam; font-weight: 700; font-style: normal; font-display: swap;
   src: url('./kalam-700.woff2') format('woff2');
   unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2122;
 }
-   ====================================================================================== */
 
 /* Warm paper tones by day, the same sketchbook on a desk at night. The paper itself stays white. */
 :root {

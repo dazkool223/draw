@@ -610,17 +610,20 @@ test.describe('several drawings', () => {
 });
 
 test.describe('reopening a drawing while its queue empties', () => {
-  // The list of lines is read before the queued change lands and arrives after it.
+  const PATIENT = Q.replace('requestTimeoutMs=2500', 'requestTimeoutMs=15000');
+  // The list of lines is read before the queued change lands and arrives after it. The waits are
+  // long enough for a busy computer to get back to the drawing in time.
   test('a line saved meanwhile is still shown', async ({ page }) => {
-    const id = await start(page);
-    fake.inject(fake.rpc('draw_save_stroke'), { kind: 'delay', ms: 1500 }, 1);
+    const id = await start(page, 'Ann', 'Sky', PATIENT);
+    fake.inject(fake.rpc('draw_save_stroke'), { kind: 'delay', ms: 4000 }, 1);
     await pick(page, 'Red');
     await drag(page, [0.2, 0.4], [0.8, 0.4]);
     await backToList(page);
-    const read = fake.inject((r) => r.path === 'rest/draw_strokes', { kind: 'late', ms: 2000 }, 1);
+    const read = fake.inject((r) => r.path === 'rest/draw_strokes', { kind: 'late', ms: 5000 }, 1);
     await page.getByRole('button', { name: /Sky/ }).click();
     await expect.poll(() => read.hits).toBe(1);
     expect(fake.live(id)).toHaveLength(0);
+    await expect(page.locator('#loading')).toBeHidden({ timeout: 15_000 });
     await drawingShown(page);
     expect(fake.live(id)).toHaveLength(1);
     expect(isRed(px(await shot(page), 0.5, 0.4))).toBe(true);
@@ -629,17 +632,18 @@ test.describe('reopening a drawing while its queue empties', () => {
   });
 
   test('a line undone meanwhile stays away', async ({ page }) => {
-    const id = await start(page);
+    const id = await start(page, 'Ann', 'Sky', PATIENT);
     await pick(page, 'Red');
     await drag(page, [0.2, 0.4], [0.8, 0.4]);
     await saved(id).toBe(1);
-    fake.inject(fake.rpc('draw_undo_line'), { kind: 'delay', ms: 1500 }, 1);
+    fake.inject(fake.rpc('draw_undo_line'), { kind: 'delay', ms: 4000 }, 1);
     await undo(page);
     await backToList(page);
-    const read = fake.inject((r) => r.path === 'rest/draw_strokes', { kind: 'late', ms: 2000 }, 1);
+    const read = fake.inject((r) => r.path === 'rest/draw_strokes', { kind: 'late', ms: 5000 }, 1);
     await page.getByRole('button', { name: /Sky/ }).click();
     await expect.poll(() => read.hits).toBe(1);
     expect(fake.live(id)).toHaveLength(1);
+    await expect(page.locator('#loading')).toBeHidden({ timeout: 15_000 });
     await drawingShown(page);
     expect(fake.live(id)).toHaveLength(0);
     expect(px(await shot(page), 0.5, 0.4).every((v) => v > 240)).toBe(true);
@@ -738,6 +742,7 @@ test.describe('the settings row', () => {
     Math.max(0, ...fake.strokes.filter((s) => s.canvas_id === id).map((s) => s.points.length / 3));
 
   test('the split size comes from the row', async ({ page }) => {
+    test.slow(); // 800 turns of the pen.
     fake.settings.points_before_split = 300;
     const id = await start(page);
     await zigzag(page);

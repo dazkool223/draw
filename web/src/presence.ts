@@ -60,7 +60,7 @@ export class Here {
   /** The keys the channel shows now. Anything that is not an id, and this person's own, is dropped. */
   setKeys(keys: string[]): void {
     this.keys = [...new Set(keys)].filter((k) => UUID.test(k) && k !== this.me).map((k) => k.toLowerCase());
-    const unknown = this.keys.filter((k) => !this.members.has(k)).sort().join(',');
+    const unknown = this.unknown();
     if (unknown && (unknown !== this.asked || this.failed)) this.read();
     if (!unknown) this.asked = '';
     this.changed();
@@ -91,15 +91,23 @@ export class Here {
     }
     this.reading = true;
     this.readAt = Date.now();
-    void this.load().finally(() => {
+    const unknown = this.unknown();
+    void this.load(unknown).finally(() => {
       this.reading = false;
+      // Somebody who arrived during the read may be missing from it.
+      const left = this.unknown();
+      if (left && left !== unknown) this.read();
     });
   }
 
-  private async load(): Promise<void> {
+  /** The keys shown now that are not in the member list. */
+  private unknown(): string {
+    return this.keys.filter((k) => !this.members.has(k)).sort().join(',');
+  }
+
+  private async load(unknown: string): Promise<void> {
     const signal = this.ctl.signal;
     try {
-      const unknown = this.keys.filter((k) => !this.members.has(k)).sort().join(',');
       const rows = await authed(async () =>
         unwrap(await db().from('draw_members').select('user_id,joined_at').eq('canvas_id', this.canvas).order('joined_at').abortSignal(signal)),
       );

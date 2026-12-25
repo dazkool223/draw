@@ -193,7 +193,9 @@ test.describe('ending a replay', () => {
     const before = await shot(page);
     await press(page, 'Replay');
     await expect(replayButton(page)).toHaveAttribute('aria-label', 'Skip');
-    expect(isWhite(px(await shot(page), 0.3, 0.4))).toBe(true);
+    // A spot the replay reaches only after more than a second, so a slow picture still comes first.
+    expect(isWhite(px(before, 0.7, 0.4))).toBe(false);
+    expect(isWhite(px(await shot(page), 0.7, 0.4))).toBe(true);
     await press(page, 'Skip');
     expect(await label(page)).toBe('Replay');
     expect((await shot(page)).rgba.equals(before.rgba)).toBe(true);

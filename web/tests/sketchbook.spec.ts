@@ -324,6 +324,17 @@ test.describe('friends who are here', () => {
     await expect(ann.locator('#peek .pal.busy')).toHaveCount(0);
   });
 
+  test('a friend who arrives while the member list is being read is shown too', async ({ page }) => {
+    await enter(page, 'Ann');
+    const id = await create(page);
+    // The list for Bob is read before Cat joins, and is still on its way when Cat arrives.
+    const slow = fake.inject((r) => r.path === 'rest/draw_profiles', { kind: 'delay', ms: 1500 }, 1);
+    ghost(id, 'Bob');
+    await expect.poll(() => slow.hits).toBe(1);
+    ghost(id, 'Cat');
+    await expect(pals(page)).toHaveCount(2);
+  });
+
   test('three at most, then a number; the same look for the same person on every phone and in People', async ({ browser }, info) => {
     const ann = await newPerson(browser, info);
     await enter(ann, 'Ann');
