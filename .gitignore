@@ -8,3 +8,6 @@ playwright-report/
 .expo/
 *.apk
 *.log
+.scratch/
+CONTEXT.md
+docs/
