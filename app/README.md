@@ -11,33 +11,29 @@ One screen that shows the page from `web/`, built in. It never downloads the pag
 
 ## Check it on this computer
 
-Needs `npm install` here and in `web/`. No Android tools are needed.
+Needs `npm install` here and in `web/`. These checks need no Android tools.
 
 ```powershell
 npm run typecheck; npm test; npm run bundle
 ```
 
-## First version (the owner)
+## Build the APK on this computer
 
-1. Fill in `page` in `identity.json`: the live address, with `https://` and a `/` at the end. The name and id are there already.
-2. Make a free account on expo.dev.
-3. In `app/`, run each of these. The second asks to make a project and gives a line with its id to add to `app.config.ts`. The third asks to make a signing key: say yes, and let Expo keep it. Every later version needs the same key.
+```powershell
+npm run apk
+```
 
-   ```powershell
-   npx eas-cli@latest login
-   ```
+The app is then in `app/dist/doodly.apk`. It needs Java 21 and these Android tools in `C:\Users\<you>\Android\Sdk`: `platform-tools`, `platforms;android-37.0`, `build-tools;37.0.0`, `ndk;27.1.12297006` and `cmake;3.22.1`.
 
-   ```powershell
-   npx eas-cli@latest init
-   ```
+**Back up the folder `C:\Users\<you>\.doodly`.** It holds the signing key and its password. Android only installs a new version over the old one when both have the same key. Without it every friend has to remove the app first, and loses their sign-in and unsent lines. Never put the folder in this project.
 
-   ```powershell
-   npx eas-cli@latest build --platform android --profile friends
-   ```
+`eas.json` is for building in Expo's cloud instead. That uses another key unless this one is given to Expo, so do not mix the two.
 
-4. Open the link it gives on an Android phone and try the list below.
-5. Expo's download seems to stop working after about 30 days. Download the `.apk` and keep it somewhere with a lasting `https` address.
-6. Put the id and that address in `web/index.html`, as `<meta name="android-app" content="app.doodly.friends https://…">`, and in the database: `update draw_settings set app_link = 'https://…' where id;`. Android friends who open an invite are then offered the app.
+## Give it to friends
+
+1. Try the list below on your own phone first.
+2. Put the `.apk` somewhere with a lasting `https` address.
+3. Put that address in `web/index.html`, as `<meta name="android-app" content="app.doodly.friends https://…">`, and in the database: `update draw_settings set app_link = 'https://…' where id;`. Android friends who open an invite are then offered the app.
 
 ## Try on a real phone
 

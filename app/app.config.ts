@@ -20,6 +20,8 @@ const config: ExpoConfig = {
   plugins: ['expo-system-ui', 'expo-status-bar'],
   android: {
     package: id || 'com.example.drawing',
+    // Android installs only the same or a higher number over an app: the hours since 2026 began.
+    versionCode: Math.floor((Date.now() - Date.UTC(2026, 0, 1)) / 3_600_000),
     // Drawn smaller, because phones cut the edges off in their own shape.
     adaptiveIcon: { foregroundImage: './icon-front.png', backgroundColor: '#e6d3ae' },
     // A sign-in copied to a second phone would sign both out.

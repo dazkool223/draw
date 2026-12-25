@@ -6,6 +6,7 @@
   "scripts": {
     "canvas": "node scripts/canvas.mjs",
     "eas-build-post-install": "npm --prefix ../web ci --ignore-scripts && npm run canvas",
+    "apk": "node scripts/apk.mjs",
     "start": "npm run canvas && expo start",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/messages.test.ts",
