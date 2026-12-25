@@ -1,5 +1,6 @@
 -- Checks the measurements. Works like draw_access.sql: the error "ALL PASSED" means success and
--- undoes everything the test made.
+-- undoes everything the test made. On the real project, run `vacuum public.draw_measurements` after it:
+-- the 100,000 rows it adds and undoes leave 14 MB of empty space behind.
 do $test$
 declare
   ann uuid := gen_random_uuid(); d uuid := gen_random_uuid(); a uuid := gen_random_uuid();
