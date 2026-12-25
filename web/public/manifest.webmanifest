@@ -1,6 +1,6 @@
 {
-  "name": "Drawing",
-  "short_name": "Drawing",
+  "name": "Doodly",
+  "short_name": "Doodly",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

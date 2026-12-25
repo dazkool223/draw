@@ -81,7 +81,7 @@ export function stepsScreen(code: string, goOn: () => void): HTMLElement {
         h('h2', null, 'Add this page'),
         h('p', null, 'Tap Share ', icon('share'), ' and then ', h('strong', null, 'Add to Home Screen'), '. If you see ', h('strong', null, 'Open as Web App'), ', leave it on.'),
         h('p', { class: 'hint' }, 'No Share button? Tap ••• first. Add to Home Screen is further down the list. If it is not there, open the link in Safari.')),
-      h('li', null, h('h2', null, 'Open it from there'), h('p', null, 'Choose a nickname and paste the code.')),
+      h('li', null, h('h2', null, 'Open it from there'), h('p', null, 'Tap Doodly there, choose a nickname and paste the code.')),
     ),
     h('p', { class: 'hint' }, 'Already on your Home Screen? Copy the code and open it from there.'),
     other,

@@ -539,7 +539,7 @@ class App {
       if (!loaded || visit !== this.visit) return;
       const sync = this.syncFor(id, loaded.name);
       this.title.textContent = loaded.name;
-      document.title = `${loaded.name} - Drawing`;
+      document.title = `${loaded.name} - Doodly`;
       this.adopt(sync, loaded, waiting);
       this.shown = sync;
       // Before the cover comes off, so the finished picture is never seen ahead of a replay.
@@ -893,7 +893,7 @@ class App {
     this.top.hidden = true;
     this.loading.hidden = true;
     document.body.classList.remove('drawing');
-    document.title = 'Drawing';
+    document.title = 'Doodly';
     this.saving();
   }
 

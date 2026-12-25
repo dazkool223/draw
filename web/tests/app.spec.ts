@@ -76,7 +76,7 @@ const loads = (page: Page) => {
   page.on('load', () => n.count++);
   return n;
 };
-/** The settings are read again when the live connection comes back. */
+/** Seen when the settings are read: on opening, and when the live connection comes back. */
 const outdate = (link: string | null = LINK) => {
   fake.settings.oldest_version = 2;
   fake.settings.app_link = link;
@@ -188,6 +188,8 @@ test.describe('too old', () => {
     await drag(page, [0.2, 0.5], [0.8, 0.5]);
     await expect(page.locator('#notice-text')).not.toHaveText('');
     outdate();
+    // Only a connection that was there can come back.
+    await expect.poll(() => fake.joined(id)).toBe(1);
     fake.closeSockets();
     await expect(update(page)).toBeVisible({ timeout: 15000 });
     await expect(page.getByRole('link', { name: 'Get the new version' })).toHaveAttribute('href', LINK);
@@ -227,9 +229,11 @@ test.describe('too old', () => {
 
   test('an old page reloads itself once, and then waits for the person', async ({ browser }, info) => {
     const page = await phone(browser, info);
-    await sky(page);
+    const id = await sky(page);
     const n = loads(page);
     outdate();
+    // Only a connection that was there can come back.
+    await expect.poll(() => fake.joined(id)).toBe(1);
     fake.closeSockets();
     await expect(old(page)).toBeVisible({ timeout: 15000 });
     await page.waitForTimeout(500);

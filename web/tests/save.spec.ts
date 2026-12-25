@@ -379,7 +379,7 @@ test.describe('saving', () => {
     // At once the line is off the screen.
     expect(px(await shot(page), 0.5, 0.5).every((v) => v > 240)).toBe(true);
     await expect.poll(() => fake.rpcCalls('draw_undo_line').length).toBe(1);
-    const order = fake.calls.filter((c) => c.path.startsWith('rpc/')).map((c) => c.path);
+    const order = fake.calls.filter((c) => /^rpc\/draw_(save_stroke|undo_line)$/.test(c.path)).map((c) => c.path);
     expect(order.slice(-2)).toEqual(['rpc/draw_save_stroke', 'rpc/draw_undo_line']);
     expect(fake.live(id)).toHaveLength(0);
     await page.reload();

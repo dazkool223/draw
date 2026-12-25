@@ -37,7 +37,7 @@ export function appScreen(code: string, goOn: () => void): HTMLElement {
     h('ol', null,
       h('li', null, h('h2', null, 'Get the app'), h('p', null, 'Your phone will warn you, because the app does not come from a store.'), h('div', { class: 'actions' }, h('a', { class: 'button', href: link }, 'Download'))),
       h('li', null, h('h2', null, 'Open your invite in it'), h('div', { class: 'actions' }, h('a', { class: 'button primary', href: open }, 'Open in the app'))),
-      h('li', null, h('h2', null, 'If that does not work'), h('p', null, 'Open the app, choose a nickname and paste this code.'),
+      h('li', null, h('h2', null, 'If that does not work'), h('p', null, 'Open Doodly, choose a nickname and paste this code.'),
         h('div', { class: 'coded' }, h('p', { class: 'invite-code', 'aria-label': 'Invite code' }, shown), copy), said),
     ),
     h('div', { class: 'stay' }, h('p', { class: 'hint' }, 'The browser and the app do not know each other, so choose one.'), browser),

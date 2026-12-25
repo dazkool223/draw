@@ -148,7 +148,7 @@ test('the page has what the Home Screen needs: full screen, a name and icons of 
     icon: (document.querySelector('link[rel=apple-touch-icon]') as HTMLLinkElement).href,
     title: document.querySelector('meta[name=apple-mobile-web-app-title]')?.getAttribute('content'),
   }));
-  expect(at.title).toBe('Drawing');
+  expect(at.title).toBe('Doodly');
   const manifest = await (await request.get(at.manifest)).json();
   expect(manifest.display).toBe('standalone');
   const icons: Array<[string, number]> = [[at.icon, 180], ...manifest.icons.map((i: { src: string; sizes: string }) => [new URL(i.src, at.manifest).href, parseInt(i.sizes)])];
