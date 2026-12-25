@@ -37,7 +37,7 @@ The app is then in `app/dist/doodly.apk`. It needs Java 21 and these Android too
 
 ## Try on a real phone
 
-Nothing here has run on a phone yet. The first two matter most: if they fail, the app itself has to keep the sign-in and unsent lines.
+The owner installed the first build on 2026-12-25 and says it works. Tick what has been tried. The first two matter most: if they fail, the app itself has to keep the sign-in and unsent lines.
 
 - [ ] Close the app fully and open it: it still knows you. The same after restarting the phone, and after installing a newer version over it
 - [ ] Draw in flight mode, close the app, open it, go online: the lines arrive
